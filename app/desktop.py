@@ -1,4 +1,9 @@
-"""데스크톱 앱 실행: 서버 시작 → 브라우저 열기. 이미 켜져 있으면 브라우저만 연다."""
+"""데스크톱 앱 실행: 서버 시작 → 앱 창 열기. 이미 켜져 있으면 창만 연다.
+
+앱 창 = Chrome(없으면 Edge)의 '앱 모드' 창 (주소창·탭 없는 별도 창).
+평소 쓰는 브라우저 프로필을 그대로 쓰므로 공급업체 사이트 로그인이 유지된다.
+둘 다 없으면 기본 브라우저로 연다.
+"""
 import json
 import logging
 import logging.handlers
@@ -26,6 +31,42 @@ def _setup_logging():
         handlers.append(logging.StreamHandler())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=handlers, force=True)
+
+
+def _browser_candidates():
+    env = os.environ
+    if sys.platform == "darwin":
+        apps = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+        roots = ["/Applications", os.path.expanduser("~/Applications")]
+        return [os.path.join(r, f"{a}.app", "Contents", "MacOS", a) for a in apps for r in roots]
+    if sys.platform == "win32":
+        bases = [env.get("PROGRAMFILES", r"C:\Program Files"), env.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+                 env.get("LOCALAPPDATA", "")]
+        rels = [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+        return [os.path.join(b, r) for r in rels for b in bases if b]
+    return ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"]
+
+
+def open_window(url=None):
+    """주소창 없는 앱 창으로 연다. Chrome/Edge가 없으면 기본 브라우저."""
+    url = url or URL
+    if os.environ.get("REORDER_PLAIN_BROWSER") != "1":
+        for exe in _browser_candidates():
+            if not os.path.isfile(exe):
+                continue
+            try:
+                kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+                if sys.platform == "win32":
+                    kw["creationflags"] = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+                else:
+                    kw["start_new_session"] = True
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1280,860"], **kw)
+                _log.info("앱 창 열기: %s", exe)
+                return
+            except Exception as e:
+                _log.warning("앱 창 실패 (%s): %s", exe, e)
+    webbrowser.open(url)
 
 
 def running_instance():
@@ -59,8 +100,8 @@ def main(argv=None):
     restarted = "--restarted" in argv
     other = running_instance()
     if other and not restarted:
-        _log.info("이미 실행 중 (v%s) → 브라우저만 엽니다", other.get("version"))
-        webbrowser.open(URL)
+        _log.info("이미 실행 중 (v%s) → 창만 엽니다", other.get("version"))
+        open_window()
         return
     httpd = None
     for _ in range(60):    # 재시작이면 이전 프로세스가 포트를 놓을 때까지 기다림
@@ -71,13 +112,13 @@ def main(argv=None):
             time.sleep(0.5)
     if httpd is None:
         _log.error("포트 %s 를 열 수 없습니다", PORT)
-        webbrowser.open(URL)
+        open_window()
         return
     stop = threading.Event()
     threading.Thread(target=server.scheduler_loop, args=(stop,), daemon=True).start()
     threading.Thread(target=updater.background_checker, args=(stop,), daemon=True).start()
     if "--no-browser" not in argv and not restarted:
-        threading.Timer(0.6, webbrowser.open, args=(URL,)).start()
+        threading.Timer(0.6, open_window).start()
     _log.info("수리·악세사리 자동주문 v%s 실행 중 → %s (데이터: %s)", VERSION, URL, store.DATA_DIR)
     print(f"\n  수리·악세사리 자동주문 v{VERSION} 실행 중 → {URL}\n  (끄려면 Ctrl+C 또는 화면의 '종료')\n", flush=True)
     server.HTTPD = httpd
