@@ -129,6 +129,11 @@ def package_windows(ver):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):   # Windows 콘솔(cp1252)에서 한글 출력 오류 방지
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ver, api = version()
     write_build_info()
     if "--code" in sys.argv:
