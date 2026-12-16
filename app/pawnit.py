@@ -190,7 +190,7 @@ def process(gw, settings, trigger="manual", dry=False):
                 store.add_pawnit_item(run_id, _row(it, res, "preview", msg, variant))
                 continue
             try:
-                bat = res["battery"] if not it.get("battery_health") else None
+                bat = pm.save_battery(res["battery"], res["codes"]) if not it.get("battery_health") else None
                 note = res["note"] if res["note"] != (it.get("note") or "").strip() else None
                 save_item(gw, it["id"], res["tmpl_id"], ids, variant["id"], bat, note)
                 msg = "옵션 저장됨" + (f" · 홀드 {it['hold_ends_on']}까지 Receipt 대기" if held else "")
@@ -296,8 +296,10 @@ def suggest_for(gw, row, tmpl_id=None):
                           "options": [(v, ctx.catalog.values[v]["name"]) for v in vids if v in ctx.catalog.values]})
     templates = sorted(((t, x["name"]) for t, x in ctx.catalog.tmpl.items()), key=lambda x: x[1].lower())
     bat = row["battery"] if row["battery"] is not None else res["battery"]
-    note = row.get("note") or pm.merge_note("", pm.repair_codes(row["description"], bat))
-    return {"tmpl_id": tid, "attrs": attrs, "templates": templates, "battery": res["battery"], "note": note}
+    codes = pm.repair_codes(row["description"], bat)
+    note = row.get("note") or pm.merge_note("", codes)
+    return {"tmpl_id": tid, "attrs": attrs, "templates": templates, "note": note,
+            "battery": pm.save_battery(bat, codes)}
 
 
 def manual_save(gw, settings, row_id, tmpl_id, value_ids, battery, do_receipt, note=None):

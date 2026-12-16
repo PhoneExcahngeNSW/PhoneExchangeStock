@@ -374,6 +374,13 @@ def repair_codes(desc, battery=None, limit=80):
     return [c for c in REPAIR_ORDER if c in out]
 
 
+NEW_BATTERY = 100      # 가배(배터리 교체) 항목은 배터리 상태를 100으로 저장
+
+
+def save_battery(battery, codes):
+    return NEW_BATTERY if "가배" in codes else battery
+
+
 def merge_note(note, codes):
     """기존 노트는 그대로 두고 빠진 수리 표시만 붙인다 (가베는 가배로 본다)."""
     note = (note or "").strip()
@@ -405,6 +412,8 @@ def analyse(item, catalog, history):
     if bat is None and not battery_optional(desc, res["tmpl_name"]):
         res["missing"].append("배터리")
     res["codes"] = repair_codes(desc, bat)
+    if "가배" in res["codes"] and "배터리" in res["missing"]:     # 배터리 교체 예정이면 % 없어도 됨
+        res["missing"].remove("배터리")
     res["sure"] = (tid is not None and not why and not res["missing"] and not res["checks"]
                    and all(v["sure"] and v["id"] for v in res["values"].values()))
     return res

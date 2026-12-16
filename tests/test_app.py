@@ -408,6 +408,8 @@ class TestPawnitMatch(unittest.TestCase):
         self.assertEqual(rc("IMEI:351234567 MAC:BACK12 A 100% TESTED", 100), [])   # IMEI·MAC 안의 글자는 무시
         self.assertEqual(self.pm.find_battery("GALAXY TAB S6 LITE BLACK S / 64GB / WIFI TESTED")[0], None)
         self.assertEqual(self.pm.find_battery("IPHONE 13 A/100 TESTED")[0], 100)
+        self.assertEqual(self.pm.save_battery(72, ["가배"]), 100)
+        self.assertEqual(self.pm.save_battery(92, ["가액"]), 92)
         self.assertEqual(self.pm.merge_note("No. 백", ["가배"]), "No. 백, 가배")
         self.assertEqual(self.pm.merge_note("가베", ["가배"]), "가베")
 

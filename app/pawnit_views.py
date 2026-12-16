@@ -138,7 +138,7 @@ def view_fix(q):
             f'<option value="{v}"{" selected" if v == a["selected"] else ""}>{S.esc(n)}</option>' for v, n in a["options"])
         note = f'<small class="chk">{S.esc(a["note"])}</small>' if a["note"] else ""
         attrs += f'<label>{S.esc(a["attr"])}</label><div><select name="val" required>{opts}</select> {note}</div>'
-    bat = row["battery"] if row["battery"] is not None else (sug["battery"] or "")
+    bat = sug["battery"] if sug["battery"] is not None else ""
     flags = "".join(f'<span class="miss">누락: {S.esc(m.replace(" 누락", ""))}</span>'
                     for m in (row["missing"] or "").split("|") if m)
     rec_on = store.load_settings().get("pawnit_receipt")
@@ -154,8 +154,9 @@ def view_fix(q):
         <input type="hidden" name="row" value="{row['id']}"><input type="hidden" name="tmpl" value="{sug['tmpl_id'] or ''}">
         <div class="fixgrid" style="margin-top:14px">{attrs}
           <label>배터리 %</label><div><input type="number" name="battery" min="0" max="100" value="{S.esc(bat)}" style="width:100px"></div>
-          <label>노트</label><div><input type="text" name="note" value="{S.esc(sug['note'])}" style="width:320px" placeholder="예: 가액, 가배">
-            <small>배터리 80% 이하 → 가배 · 수리 필요 부품 → 가액 / 가백 / 가카</small></div>
+          <label>노트</label><div><input type="text" name="note" value="{S.esc(sug['note'])}" style="width:320px" placeholder="예: 가액, 가배"
+              oninput="if(/가[배베]/.test(this.value)) this.form.battery.value=100">
+            <small>배터리 80% 이하 → 가배 (배터리는 100으로 저장) · 수리 필요 부품 → 가액 / 가백 / 가카</small></div>
         </div>
         <div class="toolbar" style="margin-top:18px"><button>저장</button>
           {rec_btn}
