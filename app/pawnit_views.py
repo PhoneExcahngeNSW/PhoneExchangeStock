@@ -37,22 +37,33 @@ def view_pawnit(q):
     auto = (f"매일 <b>{int(s.get('pawnit_hour', 10))}시</b> 자동 실행" if s.get("pawnit_auto") else "자동 실행 <b>꺼짐</b>")
     rec = ("확실한 항목은 <b>Receipt까지</b>" if rec_on else
            "확실한 항목은 <b>옵션 저장까지만</b> (Receipt는 설정에서 켜기)")
+    sites = s.get("pawnit_sites") or []
+    site_txt = ("처리 지점 <b>" + ", ".join(S.esc(c) for c in sites) + "</b>") if sites else "처리 지점 <b>전체</b>"
     top = f"""<div class="card"><div class="row" style="justify-content:space-between">
-      <div><h2 style="margin:0 0 6px">포닛 입고</h2><small>{auto} · {rec} · 홀드 기간이 안 끝난 항목은 Receipt 하지 않음</small></div>
+      <div><h2 style="margin:0 0 6px">포닛 입고</h2><small>{site_txt} <a href="/settings#pawnit">바꾸기</a> · {auto} · {rec} ·
+      홀드 기간이 안 끝난 항목은 Receipt 하지 않음</small></div>
       <form method="post" action="/pawnit/run" data-loading="포닛 항목을 읽고 처리하는 중… (1분 정도)" class="toolbar">{S.csrf_field()}
         <button name="dry" value="1" class="sec lg" title="Odoo에 아무것도 저장하지 않고 결과만 봅니다">👀 미리보기</button>
         <button class="lg" onclick="return confirm('확실한 항목을 Odoo에 저장합니다{' (Receipt 포함)' if rec_on else ''}. 계속할까요?')">▶ 지금 실행</button></form></div></div>"""
     if not run:
         return S.page("포닛 입고", top + '<div class="card">아직 실행한 기록이 없습니다. <b>지금 실행</b>을 누르세요.</div>',
                       "pawnit", q.get("msg"), q.get("err") == "1")
-    items = store.get_pawnit_items(run["id"])
+    all_items = store.get_pawnit_items(run["id"])
+    codes = sorted({i["site_code"] for i in all_items if i["site_code"]})
+    site = q.get("site") or (sites[0] if len(sites) == 1 and sites[0] in codes else "")
+    site = "" if site == "all" else site
+    items = [i for i in all_items if not site or i["site_code"] == site]
     cnt = {k: sum(1 for i in items if i["status"] == k) for k in STATUS}
     miss_n = sum(1 for i in items if i["missing"])
     kp = "".join(f'<div class="kpi"><span>{t}</span><b>{n}</b></div>' for t, n in [
         ("Receipt 완료", cnt["receipted"]), ("옵션 저장" if run["trigger"] != "preview" else "자동 처리 예정",
                                              cnt["saved"] + cnt["preview"]), ("확인 필요", cnt["pending"]),
         ("설명 누락", miss_n), ("오류", cnt["error"])])
-    seg = "".join(f'<a href="/pawnit?run={run["id"]}&f={k}" class="{"on" if flt == k else ""}">{t}</a>' for k, t in [
+    site_seg = "".join(
+        f'<a href="/pawnit?run={run["id"]}&f={flt}&site={c or "all"}" class="{"on" if site == c else ""}">'
+        f'{S.esc(c or "전체 지점")} <small>{sum(1 for i in all_items if not c or i["site_code"] == c)}</small></a>'
+        for c in [""] + codes)
+    seg = "".join(f'<a href="/pawnit?run={run["id"]}&f={k}&site={site or "all"}" class="{"on" if flt == k else ""}">{t}</a>' for k, t in [
         ("all", "전체"), ("pending", "확인 필요"), ("missing", "설명 누락"), ("done", "처리됨")])
 
     def keep(i):
@@ -97,7 +108,7 @@ def view_pawnit(q):
     err = f'<div class="flash err">실행 오류: {S.esc(run["error"])}</div>' if run.get("error") else ""
     body = f"""{top}{err}<div class="kpis">{kp}</div>
       <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px">
-        <div class="seg">{seg}</div><div class="row"><small>실행 기록</small><div class="seg">{hist}</div></div></div>
+        <div class="row"><div class="seg">{site_seg}</div><div class="seg">{seg}</div></div><div class="row"><small>실행 기록</small><div class="seg">{hist}</div></div></div>
         <p class="hint" style="margin-top:0">실행: {S.esc(run['started_at'])} ({ {'auto': '자동', 'preview': '미리보기 — Odoo에 저장 안 함'}.get(run['trigger'], '직접') }) ·
         추천 옵션 중 <span class="vchip unsure">주황 테두리</span>는 확실하지 않은 값입니다.</p>
         <div class="wrap"><table><thead><tr><th class="l">항목</th><th class="l">포닛 설명</th><th class="l">추천 SKU</th>

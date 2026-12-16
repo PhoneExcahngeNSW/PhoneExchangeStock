@@ -1,6 +1,7 @@
 """웹 화면 (표준 라이브러리만 사용) + 매일 자동 실행 스케줄러."""
 import html
 import json
+import re
 import logging
 import os
 import secrets
@@ -856,6 +857,8 @@ def view_settings(q):
       <p class="hint">자동 실행은 이 앱이 켜져 있는 동안만 동작합니다.</p>
     </div>
     <div class="card" id="pawnit"><h2>5. 포닛 입고</h2>
+      <label>처리할 지점 <span class="hint">(선택한 지점만 읽고 처리합니다. 하나도 안 고르면 전체)</span></label>
+      {pawnit_sites_box(s)}
       <label><input type="checkbox" name="pawnit_auto" {'checked' if s.get('pawnit_auto') else ''}> 매일 자동 처리</label>
       <div class="row"><span>실행 시각</span><input type="number" min="0" max="23" name="pawnit_hour" value="{s.get('pawnit_hour', 10)}" style="width:70px"> 시
         <small>그 시각에 앱이 꺼져 있었으면, 그날 앱을 켠 뒤 바로 실행합니다.</small></div>
@@ -962,6 +965,14 @@ def vendors_section(s, q):
 # ----------------------------------------------------------------------
 # 처리
 # ----------------------------------------------------------------------
+def pawnit_sites_box(s):
+    sel = set(s.get("pawnit_sites") or [])
+    boxes = "".join(f'<label><input type="checkbox" name="pawnit_sites" value="{esc(c)}" {"checked" if c in sel else ""}> '
+                    f'{esc(c)}</label>' for c in store.pawnit_site_codes())
+    return (f'<input type="hidden" name="pawnit_sites_shown" value="1"><div class="row">{boxes}'
+            f'<input type="text" name="pawnit_sites_extra" placeholder="다른 지점 코드 (예: GX, GI)" style="width:220px"></div>')
+
+
 def autostart_box():
     from . import autostart
     if not autostart.supported():
@@ -996,6 +1007,10 @@ def save_settings_from(form):
         s["pawnit_hour"] = min(max(int(form["pawnit_hour"][0]), 0), 23)
     except (KeyError, ValueError, IndexError):
         pass
+    if "pawnit_sites_shown" in form:
+        codes = [c.strip().upper() for c in form.get("pawnit_sites", [])]
+        codes += [c.strip().upper() for c in re.split(r"[,\s]+", form.get("pawnit_sites_extra", [""])[0]) if c.strip()]
+        s["pawnit_sites"] = sorted(set(c for c in codes if c))
     if "autostart_shown" in form:
         from . import autostart
         try:

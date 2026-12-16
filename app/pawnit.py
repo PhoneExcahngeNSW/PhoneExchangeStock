@@ -69,8 +69,9 @@ def cached_context(gw, max_age=600):
     return _cache["ctx"]
 
 
-def pending_items(gw):
-    return gw.search_read(MODEL, PENDING, ITEM_FIELDS, order="site_code, stock_number")
+def pending_items(gw, sites=None):
+    dom = list(PENDING) + ([["site_code", "in", list(sites)]] if sites else [])
+    return gw.search_read(MODEL, dom, ITEM_FIELDS, order="site_code, stock_number")
 
 
 def save_item(gw, item_id, tmpl_id, value_ids, variant_id, battery=None, note=None):
@@ -112,7 +113,7 @@ def process(gw, settings, trigger="manual", dry=False):
     try:
         ctx = Context(gw)
         _cache["ctx"], _cache["at"] = ctx, __import__("time").time()
-        items = pending_items(gw)
+        items = pending_items(gw, settings.get("pawnit_sites") or None)
         sure_rows = []
         today = date.today().isoformat()
         for it in items:

@@ -71,6 +71,7 @@ DEFAULT_SETTINGS = {
     "pawnit_receipt": False,        # 확실한 것은 Receipt까지 (처음 한 번 확인 후 켬)
     "pawnit_receipt_action": 1064,  # Odoo 'Receipt' 서버 동작 번호
     "pawnit_os_notify": True,       # 컴퓨터 알림도 띄우기
+    "pawnit_sites": ["PE"],         # 처리할 지점(Site Code). 비면 전체
 }
 OBSOLETE = ("lookback_days", "recent_ratio", "trend_weight", "safety_days", "review_days",
             "default_lead_days")
@@ -555,3 +556,10 @@ def mark_notifications_read(ids=None):
             c.executemany("UPDATE notifications SET is_read=1 WHERE id=?", [(i,) for i in ids])
         else:
             c.execute("UPDATE notifications SET is_read=1")
+
+
+def pawnit_site_codes():
+    """지금까지 본 지점 코드 + 설정에 있는 코드."""
+    with _db() as c:
+        seen = {r[0] for r in c.execute("SELECT DISTINCT site_code FROM pawnit_items") if r[0]}
+    return sorted(seen | set(load_settings().get("pawnit_sites") or []))
