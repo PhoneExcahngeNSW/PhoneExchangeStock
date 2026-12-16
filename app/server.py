@@ -1397,7 +1397,7 @@ def handle_post(path, form, start):
         return redirect(start, "/prefs", msg="지정을 해제했습니다. 다음 조회부터 Odoo 기본값이 적용됩니다.")
     if path == "/settings/update":
         st = store.load_settings()
-        st["update_repo"] = form.get("update_repo", [""])[0].strip().strip("/")
+        st["update_repo"] = updater.clean_repo(form.get("update_repo", [""])[0])
         tok = form.get("update_token", [""])[0].strip()
         if tok:
             st["update_token"] = tok

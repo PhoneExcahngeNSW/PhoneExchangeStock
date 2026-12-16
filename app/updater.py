@@ -35,9 +35,19 @@ def parse_version(v):
     return tuple(int(x) for x in (nums + ["0", "0", "0"])[:3])
 
 
+def clean_repo(v):
+    """'owner/name' 만 남긴다. github.com 주소(릴리스 페이지 등)를 붙여 넣어도 된다."""
+    v = (v or "").strip()
+    m = re.search(r"github\.com[/:]+([\w.-]+)/([\w.-]+)", v)
+    if m:
+        return m.group(1) + "/" + re.sub(r"\.git$", "", m.group(2))
+    parts = [x for x in v.strip("/").split("/") if x]
+    return "/".join(parts[:2])
+
+
 def repo_name(settings=None):
     s = settings or store.load_settings()
-    return (s.get("update_repo") or build_info.REPO or "").strip().strip("/")
+    return clean_repo(s.get("update_repo") or build_info.REPO or "")
 
 
 def code_dir():

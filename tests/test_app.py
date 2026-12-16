@@ -392,6 +392,11 @@ class TestPawnitMatch(unittest.TestCase):
         store.save_settings(s)
         self.assertFalse(store.load_settings()["pawnit_receipt"])     # 한 번 끄면 계속 꺼짐
 
+    def test_repo_url_cleanup(self):
+        from app import updater
+        for v in ("https://github.com/A/B/releases/tag/v1.0.1", "A/B", "github.com/A/B.git", " https://github.com/A/B/ "):
+            self.assertEqual(updater.clean_repo(v), "A/B")
+
     def test_pro_vs_pro_max(self):
         r = self.pm.analyse({"item_description": "APPLE 128GB ORANGE IPHONE 17PRO IMEI:3512 A / 91% TESTED"},
                             self.cat, self.hist)
