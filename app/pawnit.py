@@ -57,14 +57,47 @@ class Context:
         return None
 
 
-_cache = {"at": 0, "ctx": None}
+_cache = {"at": 0, "ctx": None, "busy": False}
+_cache_lock = __import__("threading").Lock()
 
 
-def cached_context(gw, max_age=600):
-    """고치기 화면용: 10분 동안 카탈로그·과거 기록을 다시 읽지 않음."""
+def _store_ctx(ctx):
     import time
-    if _cache["ctx"] is None or time.time() - _cache["at"] > max_age:
-        _cache["ctx"], _cache["at"] = Context(gw), time.time()
+    _cache["ctx"], _cache["at"] = ctx, time.time()
+
+
+def _refresh_bg(gw):
+    """오래된 기록은 그대로 쓰면서 뒤에서 새로 읽는다."""
+    import threading
+    with _cache_lock:
+        if _cache["busy"]:
+            return
+        _cache["busy"] = True
+
+    def work():
+        try:
+            _store_ctx(Context(gw))
+        except Exception as e:   # noqa: BLE001
+            _log.warning("포닛 기록 새로 읽기 실패: %s", e)
+        finally:
+            _cache["busy"] = False
+    threading.Thread(target=work, daemon=True).start()
+
+
+def warm_cache(gw):
+    """앱 시작할 때 미리 읽어 둔다 (고치기 화면이 바로 열리도록)."""
+    if _cache["ctx"] is None:
+        _refresh_bg(gw)
+
+
+def cached_context(gw, max_age=1800):
+    """고치기 화면용 카탈로그·과거 기록. 처음 한 번만 기다리고, 그 뒤로는 오래되면 뒤에서 새로 읽는다."""
+    import time
+    with _cache_lock:
+        if _cache["ctx"] is None:
+            _store_ctx(Context(gw))
+    if time.time() - _cache["at"] > max_age:
+        _refresh_bg(gw)
     _cache["ctx"].gw = gw
     return _cache["ctx"]
 
@@ -112,6 +145,7 @@ def process(gw, settings, trigger="manual", dry=False):
     run_id = store.create_pawnit_run("preview" if dry else trigger, receipt)
     try:
         ctx = Context(gw)
+        _store_ctx(ctx)
         _cache["ctx"], _cache["at"] = ctx, __import__("time").time()
         items = pending_items(gw, settings.get("pawnit_sites") or None)
         sure_rows = []

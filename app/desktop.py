@@ -94,6 +94,17 @@ def spawn_restart():
     subprocess.Popen(restart_command(), close_fds=True, **kw)
 
 
+def _warm_pawnit():
+    """포닛 고치기 화면이 바로 열리도록 Odoo 기록을 미리 읽어 둔다 (실패해도 무시)."""
+    try:
+        from . import engine, pawnit, store
+        s = store.load_settings()
+        if s.get("api_key") and not s.get("demo_mode"):
+            pawnit.warm_cache(engine.make_gateway(s))
+    except Exception:   # noqa: BLE001
+        pass
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     _setup_logging()
@@ -116,6 +127,7 @@ def main(argv=None):
         open_window()
         return
     stop = threading.Event()
+    threading.Thread(target=_warm_pawnit, daemon=True).start()
     if os.environ.get("REORDER_NO_SCHEDULE") != "1":     # 테스트용: 자동 실행 끄기
         threading.Thread(target=server.scheduler_loop, args=(stop,), daemon=True).start()
     threading.Thread(target=updater.background_checker, args=(stop,), daemon=True).start()

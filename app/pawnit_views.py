@@ -90,7 +90,7 @@ def view_pawnit(q):
         link = _odoo_link(i["item_id"])
         act = ""
         if i["status"] in ("pending", "error"):
-            act = f'<a class="btn sm" href="/pawnit/fix?row={i["id"]}">고치기</a>'
+            act = f'<a class="btn sm" data-loading="Odoo에서 옵션을 불러오는 중…" href="/pawnit/fix?row={i["id"]}">고치기</a>'
         elif i["status"] == "saved" and not rec_on:
             act = ""
         act += f' <a class="btn ghost sm" target="_blank" href="{S.esc(link)}">Odoo ↗</a>' if link else ""
@@ -146,7 +146,7 @@ def view_fix(q):
       <h2>{S.esc(row['name'])} <small>직원 {S.esc(row['staff'])}</small></h2>
       <p style="font-size:15px">{S.esc(row['description'])}</p><p>{flags}</p>
       <form method="get" action="/pawnit/fix" class="row"><input type="hidden" name="row" value="{row['id']}">
-        <label>템플릿(기종)</label><select name="tmpl" style="width:420px" onchange="this.form.submit()">{tsel}</select>
+        <label>템플릿(기종)</label><select name="tmpl" style="width:420px" onchange="showLoading('옵션 목록을 불러오는 중…');this.form.submit()">{tsel}</select>
         <small>바꾸면 옵션 목록이 바뀝니다</small></form>
       <form method="post" action="/pawnit/save" data-loading="Odoo에 저장하는 중…">{S.csrf_field()}
         <input type="hidden" name="row" value="{row['id']}"><input type="hidden" name="tmpl" value="{sug['tmpl_id'] or ''}">

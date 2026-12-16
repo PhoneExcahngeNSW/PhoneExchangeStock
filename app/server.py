@@ -361,6 +361,9 @@ document.querySelectorAll('form[data-loading]').forEach(f=>f.addEventListener('s
   const b=e.submitter; const msg=(b&&b.dataset.loading)||f.dataset.loading;
   document.getElementById('loading-msg').textContent=msg; document.getElementById('loading').style.display='flex';
 }}));
+function showLoading(m){{document.getElementById('loading-msg').textContent=m||'불러오는 중…';document.getElementById('loading').style.display='flex';}}
+document.addEventListener('click',e=>{{const a=e.target.closest('a[data-loading]');
+  if(a&&!e.metaKey&&!e.ctrlKey&&a.target!=='_blank') showLoading(a.dataset.loading);}});
 window.addEventListener('pageshow',()=>{{document.getElementById('loading').style.display='none';}});
 function toast(m,err){{const t=document.getElementById('toast');t.textContent=m;t.className=err?'err':'';t.style.display='block';
   clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',3500);}}
