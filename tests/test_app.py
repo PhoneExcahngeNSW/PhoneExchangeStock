@@ -312,5 +312,94 @@ class TestGatewayRequests(unittest.TestCase):
         self.assertIn(("location_dest_id", "child_of", [29, 45]), domains[1])
 
 
+class TestPawnitMatch(unittest.TestCase):
+    """포닛 설명 → SKU 추천 (작은 가짜 카탈로그로)."""
+
+    def setUp(self):
+        from app import pawnit_match as pm
+        self.pm = pm
+        vals = [{"id": 1, "name": "256GB", "attribute_id": [9, "storage"]},
+                {"id": 2, "name": "128GB", "attribute_id": [9, "storage"]},
+                {"id": 3, "name": "Silver", "attribute_id": [1, "color"]},
+                {"id": 4, "name": "Cosmic Orange", "attribute_id": [1, "color"]},
+                {"id": 5, "name": "Onyx Black", "attribute_id": [1, "color"]},
+                {"id": 6, "name": "S", "attribute_id": [10, "condition"]},
+                {"id": 7, "name": "A", "attribute_id": [10, "condition"]}]
+        tm = [{"id": 10, "name": "iPhone 17 Pro Max"}, {"id": 11, "name": "iPhone 17 Pro"},
+              {"id": 12, "name": "Galaxy S25"}]
+        lines = [{"product_tmpl_id": [10, ""], "attribute_id": [9, "storage"], "value_ids": [1, 2]},
+                 {"product_tmpl_id": [10, ""], "attribute_id": [1, "color"], "value_ids": [3, 4]},
+                 {"product_tmpl_id": [10, ""], "attribute_id": [10, "condition"], "value_ids": [6, 7]},
+                 {"product_tmpl_id": [11, ""], "attribute_id": [9, "storage"], "value_ids": [1, 2]},
+                 {"product_tmpl_id": [11, ""], "attribute_id": [1, "color"], "value_ids": [3, 4]},
+                 {"product_tmpl_id": [11, ""], "attribute_id": [10, "condition"], "value_ids": [6, 7]},
+                 {"product_tmpl_id": [12, ""], "attribute_id": [9, "storage"], "value_ids": [1, 2]},
+                 {"product_tmpl_id": [12, ""], "attribute_id": [1, "color"], "value_ids": [3, 5]},
+                 {"product_tmpl_id": [12, ""], "attribute_id": [10, "condition"], "value_ids": [6, 7]}]
+        self.cat = pm.Catalog(tm, lines, vals)
+        hist = []
+        for n in range(4):   # 사장님이 17 Pro Max WHITE를 Silver로 고른 기록
+            hist.append({"item_description": f"APPLE IPHONE 17 PRO MAX 256GB WHITE IMEI:35{n}1234567890 S / 100% TESTED",
+                         "product_tmpl_id": [10, ""], "attribute_value_ids": [1, 3, 6]})
+            hist.append({"item_description": f"APPLE 256GB ORANGE IPHONE 17PRO IMEI:35{n}9876543210 A / 90% TESTED",
+                         "product_tmpl_id": [11, ""], "attribute_value_ids": [1, 4, 7]})
+            hist.append({"item_description": f"SAMSUNG GALAXY S25 MOBILE PHONE 256GB SILVER IMEI:35{n}555 A/100 TESTED",
+                         "product_tmpl_id": [12, ""], "attribute_value_ids": [1, 3, 7]})
+        self.hist = pm.History(hist, self.cat)
+
+    def test_parsers(self):
+        pm = self.pm
+        self.assertEqual(pm.find_battery("A / 89% TESTED")[0], 89)
+        self.assertEqual(pm.find_battery("GRAPHITE A/100 TESTED")[0], 100)
+        self.assertEqual(pm.find_battery("MAC:XX 90/B 256GB")[0], 90)
+        self.assertIsNone(pm.find_battery("IMEI:356642150404035 MAC:10A2D3C5E637 85 TESTED")[0])
+        self.assertEqual(pm.find_grades("WHITE S / 100% TESTED"), ["S"])
+        self.assertEqual(pm.find_grades("S/N:ABC123 B/ 85%"), ["B"])
+        self.assertEqual(pm.find_storages("MACBOOK 256G / 8G"), ["256GB", "8GB"])
+        self.assertIn("CAMERA GLASS", pm.repair_notes("B/ 85%/ CAMERA GLASS NEED TO BE CHANGED TESTED"))
+
+    def test_learned_color_and_sure(self):
+        r = self.pm.analyse({"item_description": "APPLE IPHONE 17 PRO MAX 256GB WHITE IMEI:359999 S / 100% TESTED"},
+                            self.cat, self.hist)
+        self.assertEqual(r["tmpl_id"], 10)
+        self.assertEqual(r["values"]["color"]["name"], "Silver")      # WHITE → Silver (기록에서 배움)
+        self.assertTrue(r["sure"])
+
+    def test_black_to_onyx_black(self):
+        r = self.pm.analyse({"item_description": "SAMSUNG GALAXY S25 MOBILE PHONE 128GB BLACK IMEI:351 A/95 TESTED"},
+                            self.cat, self.hist)
+        self.assertEqual(r["values"]["color"]["name"], "Onyx Black")
+        self.assertTrue(r["sure"])
+
+    def test_missing_battery_is_not_sure(self):
+        r = self.pm.analyse({"item_description": "APPLE IPHONE 17 PRO MAX 256GB WHITE IMEI:359999 S TESTED"},
+                            self.cat, self.hist)
+        self.assertIn("배터리", r["missing"])
+        self.assertFalse(r["sure"])
+
+    def test_pro_vs_pro_max(self):
+        r = self.pm.analyse({"item_description": "APPLE 128GB ORANGE IPHONE 17PRO IMEI:3512 A / 91% TESTED"},
+                            self.cat, self.hist)
+        self.assertEqual(r["tmpl_id"], 11)
+        self.assertEqual(r["values"]["storage"]["name"], "128GB")
+
+    def test_pawnit_page_and_notifications(self):
+        fresh()
+        from app import server
+        run = store.create_pawnit_run("preview", False)
+        store.add_pawnit_item(run, {"item_id": 1, "name": "PE-1", "site_code": "PE", "staff": "JC",
+                                    "description": "X", "status": "pending", "vals": "{}", "missing": "배터리",
+                                    "checks": "", "repair": ""})
+        store.finish_pawnit_run(run)
+        store.add_notification("포닛 입고 처리 결과", "확인 필요 1건", "warn", "/pawnit")
+        html = server.pawnit_views.view_pawnit({})
+        self.assertIn("PE-1", html)
+        self.assertIn("누락: 배터리", html)
+        self.assertIn("확인 필요 1건", html)          # 알림 막대
+        server.pawnit_views.view_notifications({})
+        self.assertEqual(store.unread_notifications(), [])
+        self.assertEqual(store.staff_missing_stats()["JC"]["missing"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

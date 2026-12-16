@@ -30,6 +30,9 @@ header h1,header nav a,.hright{white-space:nowrap}header nav{display:flex;flex-w
 header h1{font-size:17px;margin:0;font-weight:600;display:flex;align-items:center;gap:10px}header h1 img{width:28px;height:28px;border-radius:7px}
 .hright{margin-left:auto;display:flex;align-items:center;gap:12px}.ver{color:#8fa0c4;font-size:12px}
 .upd{background:#f0b429;color:#1f2a44;border-radius:12px;padding:4px 10px;font-size:12px;font-weight:700;text-decoration:none}
+.bell{color:#c9d3ea;text-decoration:none;font-size:16px;position:relative;padding:2px 4px}.bell.on{color:#fff}
+.bell b{position:absolute;top:-6px;right:-10px;background:#e5484d;color:#fff;border-radius:9px;font-size:11px;padding:1px 6px}
+#nbar{background:#fff8db;border:1px solid #f0d58a;border-radius:10px;padding:10px 16px;margin-bottom:16px;display:flex;gap:12px;align-items:center}
 button.quit{background:transparent!important;border:1px solid #4a5878!important;color:#c9d3ea!important}button.quit:hover{background:#2c3a5c!important}header nav a{color:#c9d3ea;text-decoration:none}
 header nav a.on,header nav a:hover{color:#fff}.badge{background:#f0b429;color:#1f2a44;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:600}
 main{padding:24px 28px;max-width:1500px}.card{background:#fff;border:1px solid #e3e6ec;border-radius:10px;padding:18px 20px;margin-bottom:18px}
@@ -95,14 +98,24 @@ def page(title, body, active="", flash=None, flash_err=False):
     up = updater.cached()
     if up and up.get("newer"):
         mode += f'<a class="upd" href="/settings#update">⬆ 새 버전 {esc(up["latest"])}</a>'
+    unread = store.unread_notifications()
+    mode += (f'<a class="bell{" on" if unread else ""}" href="/notifications" title="알림">🔔'
+             f'{f"<b>{len(unread)}</b>" if unread else ""}</a>')
     mode += (f'<span class="ver">v{VERSION}</span><form method="post" action="/quit" style="margin:0" '
              f'onsubmit="return confirm(\'앱을 종료할까요? (자동 실행도 멈춥니다)\')">{csrf_field()}'
              f'<button class="quit sm">⏻ 종료</button></form>')
     nav = "".join(
         f'<a href="{h}" class="{"on" if active == k else ""}">{t}</a>'
-        for k, h, t in [("home", "/", "사용량·발주"), ("prefs", "/prefs", "품목 지정"), ("oos", "/oos", "품절 목록"),
+        for k, h, t in [("home", "/", "사용량·발주"), ("pawnit", "/pawnit", "포닛 입고"), ("prefs", "/prefs", "품목 지정"),
+                        ("oos", "/oos", "품절 목록"),
                         ("runs", "/runs", "조회·발주 이력"), ("settings", "/settings", "설정")])
     fl = f'<div class="flash {"err" if flash_err else "ok"}">{esc(flash)}</div>' if flash else ""
+    if unread and active != "notif":
+        n = unread[0]
+        more = f" 외 {len(unread) - 1}건" if len(unread) > 1 else ""
+        fl += (f'<div id="nbar">🔔 <b>{esc(n["title"])}</b> {esc(n["body"])}{more}'
+               f'<a class="btn sm" href="{esc(n["link"] or "/notifications")}">보기</a>'
+               f'<a class="btn ghost sm" href="/notifications">모든 알림</a></div>')
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <title>{esc(title)} · 수리·악세사리 자동주문</title><link rel="icon" href="/icon.png"><style>{CSS}</style></head><body>
 <header><h1><img src="/icon.png" alt="">수리·악세사리 자동주문</h1><nav>{nav}</nav><div class="hright">{mode}</div></header>
@@ -842,6 +855,17 @@ def view_settings(q):
         <span class="hint">(권장하지 않음 — 끄면 RFQ 초안까지만 만들고 담당자가 확정)</span></label>
       <p class="hint">자동 실행은 이 앱이 켜져 있는 동안만 동작합니다.</p>
     </div>
+    <div class="card" id="pawnit"><h2>5. 포닛 입고</h2>
+      <label><input type="checkbox" name="pawnit_auto" {'checked' if s.get('pawnit_auto') else ''}> 매일 자동 처리</label>
+      <div class="row"><span>실행 시각</span><input type="number" min="0" max="23" name="pawnit_hour" value="{s.get('pawnit_hour', 10)}" style="width:70px"> 시
+        <small>그 시각에 앱이 꺼져 있었으면, 그날 앱을 켠 뒤 바로 실행합니다.</small></div>
+      <label><input type="checkbox" name="pawnit_receipt" {'checked' if s.get('pawnit_receipt') else ''}> 확실한 항목은 Receipt까지 실행
+        <span class="hint">(끄면 옵션·SKU 저장까지만. 홀드 기간이 안 끝난 항목은 어느 쪽이든 Receipt 안 함)</span></label>
+      {autostart_box()}
+      <label><input type="checkbox" name="pawnit_os_notify" {'checked' if s.get('pawnit_os_notify', True) else ''}> 컴퓨터 알림도 띄우기</label>
+      <label>Receipt 동작 번호 <span class="hint">(Odoo 포닛 목록의 '작업 → Receipt'. 보통 바꿀 필요 없음)</span></label>
+      <input type="text" name="pawnit_receipt_action" value="{esc(s.get('pawnit_receipt_action', 1064))}" style="width:120px">
+    </div>
     <button>💾 저장</button></form>
     {vendors_section(s, q)}
     {update_section(s)}"""
@@ -851,7 +875,7 @@ def view_settings(q):
 def update_section(s):
     repo = updater.repo_name(s)
     from . import build_info
-    return f"""<div class="card" id="update"><h2>6. 앱 정보 · 업데이트</h2>
+    return f"""<div class="card" id="update"><h2>7. 앱 정보 · 업데이트</h2>
       <p>현재 버전 <b>v{VERSION}</b> · 데이터 폴더 <code>{esc(store.DATA_DIR)}</code></p>
       <div class="toolbar"><button type="button" class="sec" onclick="checkUpdate()">⟳ 업데이트 확인</button>
         <span id="upd-msg"><small>{'업데이트 저장소: ' + esc(repo) if repo else '업데이트 저장소가 아직 설정되지 않았습니다.'}</small></span></div>
@@ -916,7 +940,7 @@ def vendors_section(s, q):
         results += "".join(f"""<div class="row" style="margin:4px 0"><span>{esc(f['name'])}</span>
             {'<small>이미 목록에 있음</small>' if f['id'] in have else f'<form method="post" action="/vendors/add" style="display:inline">{csrf_field()}<input type="hidden" name="partner" value="{f["id"]}"><input type="hidden" name="name" value="{esc(f["name"])}"><button class="sec sm">＋ 추가</button></form>'}</div>"""
                             for f in found) or "<small>검색 결과가 없습니다.</small>"
-    return f"""<div class="card" id="vendors"><h2>5. 공급업체</h2>
+    return f"""<div class="card" id="vendors"><h2>6. 공급업체</h2>
       <p class="hint">사용량·발주 화면의 공급업체 드롭다운에 나오는 목록입니다. 웹사이트와 검색 링크는 '장바구니용' 화면에서 쓰입니다.
       검색 링크의 <code>{{sku}}</code> 자리에 공급업체 상품코드가 들어갑니다. {esc(err)}</p>
       <form method="post" action="/vendors/save" class="wrap">{csrf_field()}
@@ -938,6 +962,15 @@ def vendors_section(s, q):
 # ----------------------------------------------------------------------
 # 처리
 # ----------------------------------------------------------------------
+def autostart_box():
+    from . import autostart
+    if not autostart.supported():
+        return '<p class="hint">컴퓨터를 켤 때 자동 시작은 설치한 앱에서만 설정할 수 있습니다.</p>'
+    on = "checked" if autostart.is_enabled() else ""
+    return (f'<input type="hidden" name="autostart_shown" value="1"><label><input type="checkbox" name="autostart" {on}> '
+            f'컴퓨터를 켜면 앱 자동 시작 <span class="hint">(창 없이 켜져서 정해진 시간에 처리합니다)</span></label>')
+
+
 def save_settings_from(form):
     s = store.load_settings()
     s["demo_mode"] = "demo_mode" in form
@@ -957,8 +990,21 @@ def save_settings_from(form):
         s["schedule_hour"] = min(max(int(form["schedule_hour"][0]), 0), 23)
     except (KeyError, ValueError, IndexError):
         pass
-    for f in ("schedule_enabled", "schedule_create_po", "auto_confirm"):
+    for f in ("schedule_enabled", "schedule_create_po", "auto_confirm", "pawnit_auto", "pawnit_receipt", "pawnit_os_notify"):
         s[f] = f in form
+    try:
+        s["pawnit_hour"] = min(max(int(form["pawnit_hour"][0]), 0), 23)
+    except (KeyError, ValueError, IndexError):
+        pass
+    if "autostart_shown" in form:
+        from . import autostart
+        try:
+            autostart.set_enabled("autostart" in form)
+        except Exception:
+            _log.exception("autostart")
+    act = form.get("pawnit_receipt_action", [""])[0].strip()
+    if act.isdigit():
+        s["pawnit_receipt_action"] = int(act)
     store.save_settings(s)
     return s
 
@@ -1132,7 +1178,7 @@ def app(environ, start):
                     start("200 OK", [("Content-Type", "image/png"), ("Cache-Control", "max-age=86400")])
                     return [data]
             view = {"/": view_home, "/runs": view_runs, "/settings": view_settings,
-                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path)
+                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path)
             if view:
                 start("200 OK", [("Content-Type", "text/html; charset=utf-8")])
                 return [view(q).encode("utf-8")]
@@ -1152,7 +1198,9 @@ def app(environ, start):
                              '다시 쓰려면 앱 아이콘을 누르세요.</p></div>').encode("utf-8")]
             if path in ("/update/check", "/update/install"):
                 return update_json(path, form, start)
-            res = handle_post(path, form, start)
+            res = pawnit_views.handle_post(path, form, start) if path.startswith("/pawnit") else None
+            if res is None:
+                res = handle_post(path, form, start)
             if res is not None:
                 return res
         start("404 Not Found", [("Content-Type", "text/plain")])
@@ -1168,6 +1216,7 @@ def app(environ, start):
 # ----------------------------------------------------------------------
 def scheduler_loop(stop):
     last_day = None
+    pawnit_last = None
     while not stop.wait(60):
         try:
             s = store.load_settings()
@@ -1179,6 +1228,14 @@ def scheduler_loop(stop):
                 engine.scheduled_run(s)
         except Exception:
             _log.exception("scheduled run failed")
+        try:
+            s = store.load_settings()
+            if pawnit_last != date.today() and pawnit_views.due_today(s, datetime.now()):
+                pawnit_last = date.today()
+                _log.info("포닛 입고 자동 실행")
+                pawnit_views.run_auto(s)
+        except Exception:
+            _log.exception("pawnit schedule failed")
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -1217,3 +1274,6 @@ def serve(port=8765):
     """예전 호출 방식 호환"""
     from . import desktop
     desktop.main(["--no-browser"])
+
+
+from . import pawnit_views  # noqa: E402  (포닛 화면: server의 page 등을 씀)

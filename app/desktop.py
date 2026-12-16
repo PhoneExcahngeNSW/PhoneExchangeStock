@@ -100,8 +100,9 @@ def main(argv=None):
     restarted = "--restarted" in argv
     other = running_instance()
     if other and not restarted:
-        _log.info("이미 실행 중 (v%s) → 창만 엽니다", other.get("version"))
-        open_window()
+        _log.info("이미 실행 중 (v%s)", other.get("version"))
+        if "--no-browser" not in argv:
+            open_window()
         return
     httpd = None
     for _ in range(60):    # 재시작이면 이전 프로세스가 포트를 놓을 때까지 기다림
@@ -115,7 +116,8 @@ def main(argv=None):
         open_window()
         return
     stop = threading.Event()
-    threading.Thread(target=server.scheduler_loop, args=(stop,), daemon=True).start()
+    if os.environ.get("REORDER_NO_SCHEDULE") != "1":     # 테스트용: 자동 실행 끄기
+        threading.Thread(target=server.scheduler_loop, args=(stop,), daemon=True).start()
     threading.Thread(target=updater.background_checker, args=(stop,), daemon=True).start()
     if "--no-browser" not in argv and not restarted:
         threading.Timer(0.6, open_window).start()

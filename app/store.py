@@ -66,6 +66,11 @@ DEFAULT_SETTINGS = {
     "update_repo": "",              # GitHub 저장소 (owner/name). 비면 빌드할 때 들어간 값
     "update_token": "",             # 비공개 저장소일 때만: 읽기 전용 GitHub 토큰
     "update_auto_check": True,
+    "pawnit_auto": False,           # 포닛 입고 매일 자동 처리 (미리보기로 확인한 뒤 켬)
+    "pawnit_hour": 10,              # 몇 시에
+    "pawnit_receipt": False,        # 확실한 것은 Receipt까지 (처음 한 번 확인 후 켬)
+    "pawnit_receipt_action": 1064,  # Odoo 'Receipt' 서버 동작 번호
+    "pawnit_os_notify": True,       # 컴퓨터 알림도 띄우기
 }
 OBSOLETE = ("lookback_days", "recent_ratio", "trend_weight", "safety_days", "review_days",
             "default_lead_days")
@@ -148,6 +153,22 @@ def _db():
     CREATE TABLE IF NOT EXISTS site_products (
         vendor_id INTEGER, product_id INTEGER, site_id INTEGER, site_name TEXT, site_url TEXT,
         site_type TEXT, updated_at TEXT, score REAL, PRIMARY KEY (vendor_id, product_id)
+    );
+    CREATE TABLE IF NOT EXISTS pawnit_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, trigger TEXT, finished_at TEXT,
+        total INTEGER DEFAULT 0, auto_done INTEGER DEFAULT 0, pending INTEGER DEFAULT 0, errors INTEGER DEFAULT 0,
+        receipt INTEGER DEFAULT 0, error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS pawnit_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, item_id INTEGER, name TEXT, site_code TEXT,
+        staff TEXT, description TEXT, status TEXT, tmpl_id INTEGER, tmpl_name TEXT, variant_id INTEGER,
+        variant_name TEXT, vals TEXT, battery INTEGER, missing TEXT, checks TEXT, repair TEXT, message TEXT,
+        updated_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS pawnit_items_run ON pawnit_items(run_id);
+    CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, level TEXT, title TEXT, body TEXT,
+        link TEXT, is_read INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS product_prefs (
         product_id INTEGER PRIMARY KEY, product_name TEXT,
@@ -426,3 +447,111 @@ def set_site_product(vendor_id, product_id, site_id, site_name, site_url, site_t
 def delete_site_product(vendor_id, product_id):
     with _lock, _db() as c:
         c.execute("DELETE FROM site_products WHERE vendor_id=? AND product_id=?", (vendor_id, product_id))
+
+
+# ----------------------------------------------------------------------
+# 포닛 입고
+# ----------------------------------------------------------------------
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def create_pawnit_run(trigger, receipt):
+    with _lock, _db() as c:
+        return c.execute("INSERT INTO pawnit_runs(started_at, trigger, receipt) VALUES (?,?,?)",
+                         (_now(), trigger, 1 if receipt else 0)).lastrowid
+
+
+def finish_pawnit_run(run_id, error=None):
+    with _lock, _db() as c:
+        row = c.execute("SELECT count(*) total, sum(status IN ('receipted','saved','preview')) done, "
+                        "sum(status='pending') pend, sum(status='error') err FROM pawnit_items WHERE run_id=?",
+                        (run_id,)).fetchone()
+        c.execute("UPDATE pawnit_runs SET finished_at=?, total=?, auto_done=?, pending=?, errors=?, error=? "
+                  "WHERE id=?", (_now(), row["total"] or 0, row["done"] or 0, row["pend"] or 0, row["err"] or 0,
+                                 error, run_id))
+
+
+def get_pawnit_run(run_id=None):
+    with _db() as c:
+        if run_id:
+            r = c.execute("SELECT * FROM pawnit_runs WHERE id=?", (run_id,)).fetchone()
+        else:
+            r = c.execute("SELECT * FROM pawnit_runs ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(r) if r else None
+
+
+def list_pawnit_runs(limit=30):
+    with _db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM pawnit_runs ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+def add_pawnit_item(run_id, row):
+    cols = ["item_id", "name", "site_code", "staff", "description", "status", "tmpl_id", "tmpl_name",
+            "variant_id", "variant_name", "vals", "battery", "missing", "checks", "repair", "message"]
+    with _lock, _db() as c:
+        return c.execute(f"INSERT INTO pawnit_items(run_id, {', '.join(cols)}, updated_at) VALUES "
+                         f"(?, {', '.join('?' * len(cols))}, ?)",
+                         [run_id] + [row.get(k) for k in cols] + [_now()]).lastrowid
+
+
+def get_pawnit_items(run_id):
+    with _db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM pawnit_items WHERE run_id=? ORDER BY site_code, name",
+                                           (run_id,))]
+
+
+def get_pawnit_item(row_id):
+    with _db() as c:
+        r = c.execute("SELECT * FROM pawnit_items WHERE id=?", (row_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def update_pawnit_item(row_id, **vals):
+    vals["updated_at"] = _now()
+    with _lock, _db() as c:
+        c.execute(f"UPDATE pawnit_items SET {', '.join(k + '=?' for k in vals)} WHERE id=?",
+                  list(vals.values()) + [row_id])
+
+
+def staff_missing_stats(days=30):
+    """직원 이니셜별 설명 누락 횟수 (최근 실행들, 같은 항목은 한 번만)."""
+    with _db() as c:
+        rows = c.execute("""SELECT staff, item_id, missing FROM pawnit_items WHERE id IN (
+                              SELECT max(id) FROM pawnit_items GROUP BY item_id)
+                            AND updated_at >= date('now', ?)""", (f"-{int(days)} days",)).fetchall()
+    out = {}
+    for r in rows:
+        s = out.setdefault(r["staff"] or "?", {"items": 0, "missing": 0, "kinds": {}})
+        s["items"] += 1
+        miss = [m for m in (r["missing"] or "").split("|") if m]
+        if miss:
+            s["missing"] += 1
+            for m in miss:
+                m = m.replace(" 누락", "")
+                s["kinds"][m] = s["kinds"].get(m, 0) + 1
+    return out
+
+
+def add_notification(title, body="", level="info", link=""):
+    with _lock, _db() as c:
+        return c.execute("INSERT INTO notifications(created_at, level, title, body, link) VALUES (?,?,?,?,?)",
+                         (_now(), level, title, body, link)).lastrowid
+
+
+def list_notifications(limit=50):
+    with _db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+def unread_notifications():
+    with _db() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM notifications WHERE is_read=0 ORDER BY id DESC")]
+
+
+def mark_notifications_read(ids=None):
+    with _lock, _db() as c:
+        if ids:
+            c.executemany("UPDATE notifications SET is_read=1 WHERE id=?", [(i,) for i in ids])
+        else:
+            c.execute("UPDATE notifications SET is_read=1")
