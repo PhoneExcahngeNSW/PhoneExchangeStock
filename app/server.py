@@ -79,41 +79,93 @@ tr.shop td,tr.grp td{cursor:pointer;user-select:none}.caret{display:inline-block
 tr.closed .caret{transform:rotate(-90deg)}tr.shop td small{font-weight:400}
 .shopsel{margin-left:14px;font-weight:400;font-size:13px;color:#c9d3ea}
 button.mini{margin-top:4px}button.mini.undo{color:#475467!important;border-color:#cfd4dc!important}.s-wait{background:#fff1e6;color:#c4320a;margin-left:4px}
-/* ---- 디자인 다듬기 (1.2) ---- */
-:root{--bg:#f4f6fb;--line:#e6e9f0;--ink:#172033;--sub:#6b7489;--brand:#3b5bdb;--navy:#151f38}
-body{background:var(--bg);color:var(--ink);font-size:13.5px;-webkit-font-smoothing:antialiased}
-header{background:var(--navy);padding:10px 22px;position:sticky;top:0;z-index:30;box-shadow:0 2px 10px rgba(10,20,40,.18)}
-header nav a{padding:6px 10px;border-radius:7px;font-weight:600;font-size:13.5px}
-header nav a.on{background:rgba(255,255,255,.12)}header nav{gap:2px}
-main{padding:18px 22px;max-width:none}
-.card{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
-.card h2{font-size:17px;margin:0 0 10px}
-.kpis{gap:10px;margin-bottom:14px}.kpi{border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:120px;
- box-shadow:0 1px 2px rgba(16,24,40,.04)}.kpi b{font-size:20px}.kpi span{font-size:11.5px;color:var(--sub)}
-button,.btn{height:34px;border-radius:8px;background:var(--brand);border-color:var(--brand);font-size:13.5px}
-button:hover,.btn:hover{background:#2f4bc4;border-color:#2f4bc4}
-.sm,button.mini{height:26px;font-size:12px}
-table{font-size:13px}th,td{padding:6px 8px}
-th{position:sticky;top:52px;z-index:5;background:#f7f8fb;font-size:11.5px;letter-spacing:.2px;text-transform:none;border-bottom:1px solid var(--line)}
-tbody tr.item:hover td{background:#f9fafe}
-tr.shop td{background:#e9edfb;color:#1c2b5a;font-size:14px;border-top:8px solid #fff;border-bottom:1px solid #d6ddf5}
-tr.shop td small{color:#5a6a99}label.shopsel{display:inline;margin:0 0 0 14px;color:#3c4c7c;font-size:12.5px;font-weight:500}
-tr.grp td{background:#f7f8fb;color:#344054;font-size:13px}
+/* ---- 1.4 대시보드 디자인 ---- */
+:root{--bg:#f3f4fa;--card:#fff;--line:#eceef5;--ink:#1b1f3b;--sub:#8a8fa8;--brand:#5b5bf0;--brand2:#4747d6;
+ --mint:#e3f7ef;--mintx:#14946a;--peach:#feede6;--peachx:#d9531e;--lav:#efeafe;--lavx:#6d4fd8;--pink:#fde9f0;--pinkx:#c2336b;--sky:#e6f1fe;--skyx:#2a6fd6}
+body{background:var(--bg);color:var(--ink);font-size:13.5px;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+aside.side{width:220px;flex:0 0 220px;background:#fff;border-right:1px solid var(--line);position:sticky;top:0;height:100vh;
+ display:flex;flex-direction:column;padding:18px 14px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);padding:4px 8px 18px;font-weight:700;font-size:15px}
+.brand img{width:34px;height:34px;border-radius:10px}.brand small{display:block;font-weight:500;color:var(--sub);font-size:11px;margin-top:1px}
+aside nav{display:flex;flex-direction:column;gap:2px}
+aside nav a{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:10px;color:#5d6280;text-decoration:none;font-weight:600;font-size:13.5px}
+aside nav a:hover{background:#f5f5fd;color:var(--ink)}aside nav a.on{background:var(--lav);color:var(--brand)}
+aside nav a i{margin-left:auto;font-style:normal;background:#ef4565;color:#fff;border-radius:9px;font-size:11px;padding:1px 7px}
+.sidefoot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;padding:10px 6px 0;border-top:1px solid var(--line)}
+.ver{color:var(--sub);font-size:12px}
+button.quit{background:#fff!important;border:1px solid var(--line)!important;color:#5d6280!important}button.quit:hover{background:#f5f5fd!important}
+.shell{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:30;background:rgba(243,244,250,.92);backdrop-filter:blur(8px);display:flex;align-items:center;
+ padding:14px 26px;min-height:62px}
+.topbar h2{margin:0;font-size:19px;font-weight:700}
+.hright{margin-left:auto;display:flex;align-items:center;gap:12px}
+.bell{color:#5d6280;text-decoration:none;position:relative;display:inline-flex;width:36px;height:36px;align-items:center;justify-content:center;
+ background:#fff;border-radius:50%;border:1px solid var(--line)}.bell.on{color:var(--brand)}
+.bell b{position:absolute;top:-4px;right:-6px;background:#ef4565;color:#fff;border-radius:9px;font-size:10.5px;padding:1px 6px}
+.upd{background:#fff4d6;color:#8a5a00;border-radius:12px;padding:5px 11px;font-size:12px;font-weight:700;text-decoration:none}
+.badge{background:#fff4d6;color:#8a5a00;border-radius:10px;padding:3px 10px;font-size:12px;font-weight:600}
+main{padding:4px 26px 30px;max-width:none}
+.card{background:var(--card);border:0;border-radius:16px;padding:18px 20px;margin-bottom:16px;box-shadow:0 1px 2px rgba(27,31,59,.04),0 6px 24px rgba(27,31,59,.04)}
+.card h2,.card h3{font-size:15px;margin:0 0 12px;font-weight:700}
+.kpis{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.kpi{background:#fff;border:0;border-radius:16px;padding:14px 16px;min-width:130px;flex:1;box-shadow:0 1px 2px rgba(27,31,59,.04),0 6px 24px rgba(27,31,59,.04)}
+.kpi b{font-size:22px;display:block;margin-top:4px}.kpi span{font-size:12px;color:var(--sub)}
+.kpi:nth-child(5n+2){background:var(--mint)}.kpi:nth-child(5n+3){background:var(--peach)}.kpi:nth-child(5n+4){background:var(--lav)}.kpi:nth-child(5n+5){background:var(--pink)}
+button,.btn{height:34px;border-radius:10px;background:var(--brand);border-color:var(--brand);font-size:13.5px}
+button:hover,.btn:hover{background:var(--brand2);border-color:var(--brand2)}
+button:focus-visible,.btn:focus-visible{box-shadow:0 0 0 3px rgba(91,91,240,.25)}
+.sec{border-color:var(--line)!important}.ghost{color:var(--brand)!important}.ghost:hover{background:var(--lav)!important}
+.sm,button.mini{height:26px;font-size:12px;border-radius:8px}
+.lg{height:40px;border-radius:12px}
+.seg{border-color:var(--line);border-radius:10px}.seg a.on{background:var(--brand)}
+.flash{border-radius:12px}#nbar{border-radius:14px;background:#fff8e6;border-color:#f6dfa0}
+input[type=text],input[type=password],input[type=url],input[type=date],input[type=number],select{border-color:#dfe2ee;border-radius:9px}
+table{font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:62px;z-index:5;background:#fafbfe;color:var(--sub);font-size:11.5px;font-weight:600}
+tbody tr.item:hover td{background:#fafaff}
+tr.shop td{background:var(--lav);color:#2d2470;font-size:14px;border-top:10px solid #fff;border-bottom:0}
+tr.shop td small{color:#7a6fb8}label.shopsel{display:inline;margin:0 0 0 14px;color:#4b3fa6;font-size:12.5px;font-weight:500}
+tr.grp td{background:#fafbfe;color:#3d4263;font-size:13px}
 td.c,th.c{text-align:center}
 table.rt{table-layout:fixed}table.rt td{vertical-align:middle}
 table.rt td.name{white-space:normal;line-height:1.35}
 table.rt td.name .pn{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-table.rt td.name code{font-size:11px;color:#8a93a6;background:none;padding:0}
+table.rt td.name code{font-size:11px;color:#9ba0b8;background:none;padding:0}
 table.rt td small{color:var(--sub);font-size:11px}
 .dot{display:inline-block;vertical-align:middle;margin:0 6px 0 0;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 6px}
-table.rt td.name .nm{display:flex;align-items:flex-start;gap:0}table.rt td.name .nm .pn{flex:1;min-width:0}
-.dot.t-repair{background:#f3e8ff;color:#7a3ec2}.dot.t-accessory{background:#e0f5f5;color:#0e7c7b}
+table.rt td.name .nm{display:flex;align-items:flex-start}table.rt td.name .nm .pn{flex:1;min-width:0}
+.t-repair,.dot.t-repair{background:var(--lav);color:var(--lavx)}.t-accessory,.dot.t-accessory{background:var(--mint);color:var(--mintx)}
+.tag{border-radius:8px}.s-draft{background:var(--sky);color:var(--skyx)}.s-ok{background:var(--mint);color:var(--mintx)}
+.s-warn,.s-wait{background:var(--peach);color:var(--peachx)}
 td.qty{white-space:nowrap}td.qty input[type=number]{width:58px;margin-right:4px;padding:4px 6px;height:28px}
 select.vsel{width:100%;max-width:180px;height:28px;padding:2px 6px;font-size:12.5px}
 td.stc{white-space:normal}td.stc button.mini{margin:0 0 0 4px}
-.neg{color:#c4320a;font-weight:600}
+.neg{color:var(--peachx);font-weight:600}
 .wrap{overflow-x:visible}
-@media (max-width:1100px){table.rt col:nth-child(6){width:150px!important}table.rt col:nth-child(7){width:130px!important}}
+@media (max-width:1100px){table.rt col:nth-child(6){width:150px!important}table.rt col:nth-child(7){width:130px!important}
+ aside.side{width:64px;flex-basis:64px;padding:18px 8px}aside nav a span,.brand span,.ver{display:none}aside nav a{justify-content:center;padding:10px}
+ aside nav a i{position:absolute;margin-left:22px;margin-top:-18px}.sidefoot{justify-content:center}}
+/* 홈 대시보드 */
+.dgrid{display:grid;grid-template-columns:2fr 1fr;gap:16px}.dgrid>div{min-width:0}
+@media (max-width:1100px){.dgrid{grid-template-columns:1fr}}
+.hello{display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap}.hello h1{font-size:22px;margin:0}
+.hello p{margin:2px 0 0;color:var(--sub)}.hello .row{margin-left:auto}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:16px}
+@media (max-width:900px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tile{border-radius:18px;padding:16px 18px;text-decoration:none;color:var(--ink);display:block;transition:transform .12s}
+.tile:hover{transform:translateY(-2px)}.tile b{font-size:28px;display:block;margin:6px 0 2px;letter-spacing:-.5px}
+.tile span{font-size:12.5px;font-weight:600}.tile small{color:#6f7491;font-size:11.5px}
+.tile.mint{background:var(--mint)}.tile.mint span{color:var(--mintx)}.tile.peach{background:var(--peach)}.tile.peach span{color:var(--peachx)}
+.tile.lav{background:var(--lav)}.tile.lav span{color:var(--lavx)}.tile.pink{background:var(--pink)}.tile.pink span{color:var(--pinkx)}
+.chart svg{width:100%;height:auto;display:block}.legend{display:flex;gap:14px;font-size:12px;color:var(--sub)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:middle}
+.ring{display:flex;align-items:center;gap:18px}.ring svg{flex:0 0 120px}
+.list{list-style:none;margin:0;padding:0}.list li{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.list li:last-child{border-bottom:0}.list .ic{flex:0 0 32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:var(--lav);color:var(--lavx)}
+.list .ic.warn{background:var(--peach);color:var(--peachx)}.list .ic.ok{background:var(--mint);color:var(--mintx)}
+.list b{display:block;font-size:13px}.list small{display:block}.list .tm{margin-left:auto;white-space:nowrap;font-size:11px;color:var(--sub)}
+.bar{height:7px;background:#f0f1f7;border-radius:5px;overflow:hidden;margin-top:5px}.bar i{display:block;height:100%;border-radius:5px;background:var(--brand)}
+.empty{color:var(--sub);text-align:center;padding:24px 0}
 """
 
 
@@ -128,6 +180,151 @@ def fmt(v, digits=1):
     return f"{v:,.0f}" if v == int(v) else f"{v:,.{digits}f}"
 
 
+def _svg(d):
+    return ('<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" '
+            f'stroke-linecap="round" stroke-linejoin="round">{d}</svg>')
+
+
+ICONS = {
+    "dash": _svg('<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/>'
+                 '<rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>'),
+    "home": _svg('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>'),
+    "pawnit": _svg('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
+    "prefs": _svg('<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>'),
+    "oos": _svg('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
+    "runs": _svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    "notif": _svg('<path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 004 0"/>'),
+    "settings": _svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1'
+                     'M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
+    "ok": _svg('<path d="M20 6L9 17l-5-5"/>'),
+    "warn": _svg('<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>'),
+}
+NAV = [("dash", "/", "홈"), ("home", "/usage", "사용량·발주"), ("pawnit", "/pawnit", "포닛 입고"),
+       ("prefs", "/prefs", "품목 지정"), ("oos", "/oos", "품절 목록"), ("runs", "/runs", "조회·발주 이력"),
+       ("notif", "/notifications", "알림"), ("settings", "/settings", "설정")]
+
+
+def _bar_chart(days):
+    """days: [(label, done, pending)] → 묶음 막대 SVG"""
+    W, H, P, B = 660, 210, 28, 24
+    top = max([d + p for _, d, p in days] + [4])
+    step = (W - P - 8) / max(len(days), 1)
+    bw = min(16, step / 3)
+    out = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="포닛 처리 추이">']
+    for k in range(5):
+        y = 10 + (H - B - 10) * k / 4
+        v = round(top * (4 - k) / 4)
+        out.append(f'<line x1="{P}" x2="{W}" y1="{y:.1f}" y2="{y:.1f}" stroke="#eceef5"/>'
+                   f'<text x="{P - 6}" y="{y + 4:.1f}" font-size="10" fill="#a0a4bd" text-anchor="end">{v}</text>')
+    for i, (lab, d, p) in enumerate(days):
+        x = P + 8 + i * step + step / 2
+        for j, (val, col) in enumerate(((d, "#5b5bf0"), (p, "#ffb38a"))):
+            h = (H - B - 10) * val / top
+            bx = x - bw - 1 + j * (bw + 2)
+            if val:
+                out.append(f'<rect x="{bx:.1f}" y="{H - B - h:.1f}" width="{bw:.1f}" height="{h:.1f}" rx="4" fill="{col}">'
+                           f'<title>{lab} · {"자동 처리" if j == 0 else "확인 필요"} {val}</title></rect>')
+        out.append(f'<text x="{x:.1f}" y="{H - 6}" font-size="10" fill="#a0a4bd" text-anchor="middle">{lab}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def _ring(pct, color="#14946a"):
+    r, c = 48, 2 * 3.14159 * 48
+    return (f'<svg viewBox="0 0 120 120" width="120" height="120"><circle cx="60" cy="60" r="{r}" fill="none" stroke="#eef0f6" stroke-width="12"/>'
+            f'<circle cx="60" cy="60" r="{r}" fill="none" stroke="{color}" stroke-width="12" stroke-linecap="round" '
+            f'stroke-dasharray="{c * pct / 100:.1f} {c:.1f}" transform="rotate(-90 60 60)"/>'
+            f'<text x="60" y="66" text-anchor="middle" font-size="24" font-weight="700" fill="#1b1f3b">{pct}%</text></svg>')
+
+
+def view_dashboard(q):
+    s = store.load_settings()
+    now = datetime.now()
+    hour = now.hour
+    hello = "좋은 아침이에요" if hour < 12 else ("좋은 오후예요" if hour < 18 else "수고 많으셨어요")
+    sites = s.get("pawnit_sites") or []
+
+    # 포닛
+    prun = store.get_pawnit_run()
+    pitems = store.get_pawnit_items(prun["id"]) if prun else []
+    if sites:
+        pitems = [i for i in pitems if i["site_code"] in sites]
+    p_check = sum(1 for i in pitems if i["status"] == "pending")
+    p_auto = sum(1 for i in pitems if i["status"] in ("receipted", "saved", "preview"))
+    runs = [r for r in store.list_pawnit_runs(200) if r["trigger"] != "preview"]
+    today = now.date().isoformat()
+    rec_today = sum(r["auto_done"] or 0 for r in runs if (r["started_at"] or "").startswith(today))
+    by_day = {}
+    for r in reversed(runs):                      # 날짜별 마지막 실행
+        by_day[(r["started_at"] or "")[:10]] = r
+    days = []
+    for k in range(13, -1, -1):
+        d = (now.date() - timedelta(days=k)).isoformat()
+        r = by_day.get(d)
+        days.append((d[5:].replace("-", "/"), (r or {}).get("auto_done") or 0, (r or {}).get("pending") or 0))
+
+    # 발주
+    run = store.get_run()
+    lines = store.get_lines(run["id"]) if run else []
+    draft = sum(1 for l in lines if l["state"] == "draft")
+    oos = store.list_oos()
+
+    # 직원 설명
+    st = store.staff_missing_stats(30)
+    tot = sum(v["items"] for v in st.values())
+    miss = sum(v["missing"] for v in st.values())
+    pct = round(100 * (tot - miss) / tot) if tot else 100
+    staff = sorted(st.items(), key=lambda kv: -kv[1]["missing"])[:5]
+    staff_html = "".join(
+        f'<li><div style="flex:1"><b>{esc(k)} <small style="display:inline">· {v["items"]}건 중 {v["missing"]}건 누락</small></b>'
+        f'<div class="bar"><i style="width:{round(100 * v["missing"] / v["items"]) if v["items"] else 0}%;background:#ffb38a"></i></div>'
+        f'<small>{esc(", ".join(f"{m} {n}" for m, n in sorted(v["kinds"].items(), key=lambda x: -x[1])[:3]))}</small></div></li>'
+        for k, v in staff if v["items"]) or '<li class="empty">기록이 아직 없습니다</li>'
+
+    notes = store.list_notifications(6)
+    note_html = "".join(
+        f'<li><span class="ic {"warn" if n["level"] in ("warn", "error") else "ok"}">'
+        f'{ICONS["warn"] if n["level"] in ("warn", "error") else ICONS["ok"]}</span>'
+        f'<div><b>{esc(n["title"])}</b><small>{esc((n["body"] or "")[:90])}</small></div>'
+        f'<span class="tm">{esc((n["created_at"] or "")[5:16])}</span></li>' for n in notes) or '<li class="empty">알림이 없습니다</li>'
+
+    auto = s.get("pawnit_auto")
+    nxt = f'매일 {int(s.get("pawnit_hour") or 10)}:00 자동 실행' if auto else "자동 실행 꺼짐"
+    rsites = ", ".join(s.get("pawnit_receipt_sites") or []) or "전체"
+    rec = f"Receipt 자동 ({esc(rsites)})" if s.get("pawnit_receipt") else "Receipt는 직접"
+    last = f'마지막 실행 {esc((prun or {}).get("started_at") or "-")[5:16]}' if prun else "아직 실행 기록 없음"
+
+    body = f"""
+    <div class="hello"><div><h1>{hello} 👋</h1><p>{now.strftime('%Y년 %m월 %d일')} · {esc(', '.join(sites) or '전체 지점')} 기준</p></div>
+      <div class="row"><a class="btn sec" href="/usage?new=1">🔍 사용량 조회</a><a class="btn" href="/pawnit">📦 포닛 입고 열기</a></div></div>
+    <div class="tiles">
+      <a class="tile lav" href="/pawnit?f=pending"><span>포닛 확인 필요</span><b>{p_check}</b><small>{last}</small></a>
+      <a class="tile mint" href="/pawnit"><span>오늘 자동 처리</span><b>{rec_today}</b><small>최근 실행 기준 자동 {p_auto}건</small></a>
+      <a class="tile peach" href="/usage"><span>발주 대상</span><b>{draft}</b><small>{esc(run['date_from'] + ' ~ ' + run['date_to']) if run else '조회 기록 없음'}</small></a>
+      <a class="tile pink" href="/oos"><span>품절 대기</span><b>{len(oos)}</b><small>공급업체 재고 들어오면 다시 발주</small></a>
+    </div>
+    <div class="dgrid">
+      <div>
+        <div class="card chart"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h3 style="margin:0">포닛 입고 처리 · 최근 14일</h3>
+          <div class="legend"><span><i style="background:#5b5bf0"></i>자동 처리</span><span><i style="background:#ffb38a"></i>확인 필요</span></div></div>
+          {_bar_chart(days)}{'' if any(d or p for _, d, p in days) else '<p class="empty" style="margin:-120px 0 90px">매일 자동 실행이 돌면 여기에 쌓입니다</p>'}</div>
+        <div class="card"><h3>최근 알림</h3><ul class="list">{note_html}</ul>
+          <div style="text-align:right"><a class="btn ghost sm" href="/notifications">모든 알림 →</a></div></div>
+      </div>
+      <div>
+        <div class="card"><h3>자동 입고 상태</h3>
+          <ul class="list">
+            <li><span class="ic {'ok' if auto else 'warn'}">{ICONS['runs']}</span><div><b>{nxt}</b><small>{last}</small></div></li>
+            <li><span class="ic {'ok' if s.get('pawnit_receipt') else 'warn'}">{ICONS['pawnit']}</span><div><b>{rec}</b><small>확실한 항목만 · 홀드 끝난 항목만</small></div></li>
+          </ul><a class="btn sec sm" href="/settings#pawnit">설정 바꾸기</a></div>
+        <div class="card"><h3>직원 설명 완성도 · 30일</h3>
+          <div class="ring">{_ring(pct)}<div><b style="font-size:15px">{tot - miss} / {tot}건</b><br><small>모델·용량·색상·등급·배터리가<br>빠짐없이 적힌 비율</small></div></div>
+          <ul class="list" style="margin-top:8px">{staff_html}</ul></div>
+      </div>
+    </div>"""
+    return page("홈", body, "dash")
+
+
 def page(title, body, active="", flash=None, flash_err=False):
     s = store.load_settings()
     mode = '<span class="badge">데모 모드</span>' if s.get("demo_mode") else ""
@@ -135,16 +332,15 @@ def page(title, body, active="", flash=None, flash_err=False):
     if up and up.get("newer"):
         mode += f'<a class="upd" href="/settings#update">⬆ 새 버전 {esc(up["latest"])}</a>'
     unread = store.unread_notifications()
-    mode += (f'<a class="bell{" on" if unread else ""}" href="/notifications" title="알림">🔔'
+    mode += (f'<a class="bell{" on" if unread else ""}" href="/notifications" title="알림">{ICONS["notif"]}'
              f'{f"<b>{len(unread)}</b>" if unread else ""}</a>')
-    mode += (f'<span class="ver">v{VERSION}</span><form method="post" action="/quit" style="margin:0" '
-             f'onsubmit="return confirm(\'앱을 종료할까요? (자동 실행도 멈춥니다)\')">{csrf_field()}'
-             f'<button class="quit sm">⏻ 종료</button></form>')
+    quit_btn = (f'<form method="post" action="/quit" style="margin:0" '
+                f'onsubmit="return confirm(\'앱을 종료할까요? (자동 실행도 멈춥니다)\')">{csrf_field()}'
+                f'<button class="quit sm">⏻ 종료</button></form>')
     nav = "".join(
-        f'<a href="{h}" class="{"on" if active == k else ""}">{t}</a>'
-        for k, h, t in [("home", "/", "사용량·발주"), ("pawnit", "/pawnit", "포닛 입고"), ("prefs", "/prefs", "품목 지정"),
-                        ("oos", "/oos", "품절 목록"),
-                        ("runs", "/runs", "조회·발주 이력"), ("settings", "/settings", "설정")])
+        f'<a href="{h}" class="{"on" if active == k else ""}">{ICONS[k]}<span>{t}</span>'
+        f'{f"<i>{len(unread)}</i>" if k == "notif" and unread else ""}</a>'
+        for k, h, t in NAV)
     fl = f'<div class="flash {"err" if flash_err else "ok"}">{esc(flash)}</div>' if flash else ""
     if unread and active != "notif":
         n = unread[0]
@@ -153,9 +349,11 @@ def page(title, body, active="", flash=None, flash_err=False):
                f'<a class="btn sm" href="{esc(n["link"] or "/notifications")}">보기</a>'
                f'<a class="btn ghost sm" href="/notifications">모든 알림</a></div>')
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
-<title>{esc(title)} · 수리·악세사리 자동주문</title><link rel="icon" href="/icon.png"><style>{CSS}</style></head><body>
-<header><h1><img src="/icon.png" alt="">수리·악세사리 자동주문</h1><nav>{nav}</nav><div class="hright">{mode}</div></header>
-<main>{fl}{body}</main>
+<title>{esc(title)} · Phone Exchange</title><link rel="icon" href="/icon.png"><style>{CSS}</style></head><body>
+<aside class="side"><a class="brand" href="/"><img src="/icon.png" alt=""><span>Phone Exchange<small>Stock · Pawnit</small></span></a>
+<nav>{nav}</nav><div class="sidefoot"><span class="ver">v{VERSION}</span>{quit_btn}</div></aside>
+<div class="shell"><div class="topbar"><h2>{esc(title)}</h2><div class="hright">{mode}</div></div>
+<main>{fl}{body}</main></div>
 <div id="loading"><div class="box"><div class="spin"></div><b id="loading-msg">처리 중입니다…</b>
 <small>창을 닫지 말고 잠시 기다려 주세요.</small></div></div><div id="toast"></div>
 <script>
@@ -310,8 +508,8 @@ def view_home(q):
           <td class="l stc"><span class="tag st {cls}">{st}</span>{saved} {oosbtn}<br>{po}<small class="nt">{esc(l['note'])}</small></td></tr>""")
     table = "".join(rows) or '<tr><td colspan="7" class="l">이 기간에 사용한 수리부품·악세사리가 없습니다.</td></tr>'
     errbox = f'<div class="flash err">이 조회는 실패했습니다: {esc(run["error"])}</div>' if run["error"] else ""
-    toggle = (f'<span class="seg"><a href="/?run={run["id"]}" class="{"" if show_all else "on"}">발주 대상만</a>'
-              f'<a href="/?run={run["id"]}&all=1" class="{"on" if show_all else ""}">전체 {len(lines)}개 (제외·사용량 0 포함)</a></span>')
+    toggle = (f'<span class="seg"><a href="/usage?run={run["id"]}" class="{"" if show_all else "on"}">발주 대상만</a>'
+              f'<a href="/usage?run={run["id"]}&all=1" class="{"on" if show_all else ""}">전체 {len(lines)}개 (제외·사용량 0 포함)</a></span>')
     vbar = {}
     for l in lines:
         if l["state"] in ("draft", "ordered") and l["vendor_id"]:
@@ -514,7 +712,7 @@ def view_cart(q):
                         if l["vendor_id"] == vendor_id and l["state"] in ("draft", "ordered")}, key=lambda x: x[1])
         base = f"/cart?run={run['id']}&vendor={vendor_id}"
         period = f"조회 {esc(run['date_from'])} ~ {esc(run['date_to'])}"
-        back = f'<a class="btn ghost" href="/?run={run["id"]}">← 발주 화면으로</a>'
+        back = f'<a class="btn ghost" href="/usage?run={run["id"]}">← 발주 화면으로</a>'
     shop_tabs = '<span class="seg">' + "".join(
         [f'<a href="{base}" class="{"on" if not shop_id else ""}">전체 매장 합산</a>'] +
         [f'<a href="{base}&shop={sid}" class="{"on" if shop_id == sid else ""}">{esc(sn)}</a>' for sid, sn in shops]) + "</span>"
@@ -826,7 +1024,7 @@ def view_prefs(q):
 
 def view_runs(q):
     rows = "".join(
-        f"""<tr><td class="l"><a href="/?run={r['id']}&all=1">#{r['id']}</a></td><td class="l">{esc(r['started_at'])}</td>
+        f"""<tr><td class="l"><a href="/usage?run={r['id']}&all=1">#{r['id']}</a></td><td class="l">{esc(r['started_at'])}</td>
         <td class="l">{esc(r['date_from'])} ~ {esc(r['date_to'])}</td><td class="l">{esc(r['shop_names'])}</td>
         <td class="l">{'자동' if r['trigger'] == 'cron' else '수동'}{' · 데모' if r['demo'] else ''}</td>
         <td>{r['line_count']}</td><td>{r['ordered']}</td>
@@ -1110,18 +1308,18 @@ def handle_post(path, form, start):
         try:
             d_from = date.fromisoformat(form.get("date_from", [""])[0])
         except ValueError:
-            return redirect(start, "/", msg="시작일을 선택하세요.", err=1)
+            return redirect(start, "/usage", msg="시작일을 선택하세요.", err=1)
         d_to = date.today() - timedelta(days=1)
         if form.get("end", ["yesterday"])[0] == "today":
             d_to = date.today()
         shop_ids = [int(x) for x in form.get("shop", [])]
         if not shop_ids:
-            return redirect(start, "/", msg="매장을 하나 이상 선택하세요.", err=1)
+            return redirect(start, "/usage", msg="매장을 하나 이상 선택하세요.", err=1)
         try:
             run_id = engine.run_lookup(d_from, d_to, shop_ids)
-            return redirect(start, f"/?run={run_id}", msg="조회했습니다. 수량을 확인하고 발주를 생성하세요.")
+            return redirect(start, f"/usage?run={run_id}", msg="조회했습니다. 수량을 확인하고 발주를 생성하세요.")
         except Exception as e:
-            return redirect(start, "/", msg=f"조회 실패: {e}", err=1)
+            return redirect(start, "/usage", msg=f"조회 실패: {e}", err=1)
     if path == "/order":
         ids = [int(x) for x in form.get("line", [])]
         overrides = {}
@@ -1132,7 +1330,7 @@ def handle_post(path, form, start):
                 pass
         run = form.get("run", [""])[0]
         if not ids:
-            return redirect(start, f"/?run={run}", msg="선택한 품목이 없습니다.", err=1)
+            return redirect(start, f"/usage?run={run}", msg="선택한 품목이 없습니다.", err=1)
         try:
             s = store.load_settings()
             res, skipped = engine.create_orders(ids, overrides, auto_confirm=s.get("auto_confirm"))
@@ -1141,9 +1339,9 @@ def handle_post(path, form, start):
                 msg = "만든 RFQ가 없습니다."
             if skipped:
                 msg += f" / 중복이라 건너뜀 {len(skipped)}건"
-            return redirect(start, f"/?run={run}", msg=msg, err=0 if res else 1)
+            return redirect(start, f"/usage?run={run}", msg=msg, err=0 if res else 1)
         except Exception as e:
-            return redirect(start, f"/?run={run}", msg=f"발주 생성 실패: {e}", err=1)
+            return redirect(start, f"/usage?run={run}", msg=f"발주 생성 실패: {e}", err=1)
     if path == "/vendors/save":
         for v in store.list_vendors():
             pid = v["partner_id"]
@@ -1192,7 +1390,7 @@ def handle_post(path, form, start):
             item = store.get_oos(oid)
             engine.undo_oos(oid)
             if item and item.get("run_id"):
-                return redirect(start, f"/?run={item['run_id']}", msg="다시 발주 대상으로 돌렸습니다. 확인 후 RFQ를 만드세요.")
+                return redirect(start, f"/usage?run={item['run_id']}", msg="다시 발주 대상으로 돌렸습니다. 확인 후 RFQ를 만드세요.")
             return redirect(start, "/oos", msg="품절 목록에서 뺐습니다.")
     if path == "/prefs/delete":
         store.delete_pref(int(form.get("product", ["0"])[0]))
@@ -1239,7 +1437,7 @@ def app(environ, start):
                 if data:
                     start("200 OK", [("Content-Type", "image/png"), ("Cache-Control", "max-age=86400")])
                     return [data]
-            view = {"/": view_home, "/runs": view_runs, "/settings": view_settings,
+            view = {"/": view_dashboard, "/usage": view_home, "/runs": view_runs, "/settings": view_settings,
                     "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path)
             if view:
                 start("200 OK", [("Content-Type", "text/html; charset=utf-8")])
@@ -1248,7 +1446,7 @@ def app(environ, start):
             size = int(environ.get("CONTENT_LENGTH") or 0)
             form = parse_qs(environ["wsgi.input"].read(size).decode("utf-8"), keep_blank_values=True)
             if form.get("csrf", [""])[0] != CSRF:
-                return redirect(start, "/", msg="화면이 오래되었습니다. 새로고침 후 다시 시도하세요.", err=1)
+                return redirect(start, "/usage", msg="화면이 오래되었습니다. 새로고침 후 다시 시도하세요.", err=1)
             if path == "/assign":
                 return assign_json(form, start)
             if path in ("/oos/add", "/oos/undo", "/site/match", "/site/map"):
