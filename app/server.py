@@ -907,6 +907,8 @@ def view_settings(q):
         <small>그 시각에 앱이 꺼져 있었으면, 그날 앱을 켠 뒤 바로 실행합니다.</small></div>
       <label><input type="checkbox" name="pawnit_receipt" {'checked' if s.get('pawnit_receipt') else ''}> 확실한 항목은 Receipt까지 실행
         <span class="hint">(끄면 옵션·SKU 저장까지만. 홀드 기간이 안 끝난 항목은 어느 쪽이든 Receipt 안 함)</span></label>
+      <label>Receipt까지 자동으로 할 지점 <span class="hint">(다른 지점은 옵션·SKU 저장까지만)</span></label>
+      {pawnit_sites_box(s, "pawnit_receipt_sites")}
       {autostart_box()}
       <label><input type="checkbox" name="pawnit_os_notify" {'checked' if s.get('pawnit_os_notify', True) else ''}> 컴퓨터 알림도 띄우기</label>
       <label>Receipt 동작 번호 <span class="hint">(Odoo 포닛 목록의 '작업 → Receipt'. 보통 바꿀 필요 없음)</span></label>
@@ -1008,12 +1010,13 @@ def vendors_section(s, q):
 # ----------------------------------------------------------------------
 # 처리
 # ----------------------------------------------------------------------
-def pawnit_sites_box(s):
-    sel = set(s.get("pawnit_sites") or [])
-    boxes = "".join(f'<label><input type="checkbox" name="pawnit_sites" value="{esc(c)}" {"checked" if c in sel else ""}> '
-                    f'{esc(c)}</label>' for c in store.pawnit_site_codes())
-    return (f'<input type="hidden" name="pawnit_sites_shown" value="1"><div class="row">{boxes}'
-            f'<input type="text" name="pawnit_sites_extra" placeholder="다른 지점 코드 (예: GX, GI)" style="width:220px"></div>')
+def pawnit_sites_box(s, key="pawnit_sites"):
+    sel = set(s.get(key) or [])
+    codes = sorted(set(store.pawnit_site_codes()) | sel)
+    boxes = "".join(f'<label><input type="checkbox" name="{key}" value="{esc(c)}" {"checked" if c in sel else ""}> '
+                    f'{esc(c)}</label>' for c in codes)
+    return (f'<input type="hidden" name="{key}_shown" value="1"><div class="row">{boxes}'
+            f'<input type="text" name="{key}_extra" placeholder="다른 지점 코드 (예: GX, GI)" style="width:220px"></div>')
 
 
 def autostart_box():
@@ -1050,10 +1053,11 @@ def save_settings_from(form):
         s["pawnit_hour"] = min(max(int(form["pawnit_hour"][0]), 0), 23)
     except (KeyError, ValueError, IndexError):
         pass
-    if "pawnit_sites_shown" in form:
-        codes = [c.strip().upper() for c in form.get("pawnit_sites", [])]
-        codes += [c.strip().upper() for c in re.split(r"[,\s]+", form.get("pawnit_sites_extra", [""])[0]) if c.strip()]
-        s["pawnit_sites"] = sorted(set(c for c in codes if c))
+    for key in ("pawnit_sites", "pawnit_receipt_sites"):
+        if f"{key}_shown" in form:
+            codes = [c.strip().upper() for c in form.get(key, [])]
+            codes += [c.strip().upper() for c in re.split(r"[,\s]+", form.get(f"{key}_extra", [""])[0]) if c.strip()]
+            s[key] = sorted(set(c for c in codes if c))
     if "autostart_shown" in form:
         from . import autostart
         try:

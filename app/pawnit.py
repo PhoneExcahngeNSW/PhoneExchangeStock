@@ -176,10 +176,15 @@ def process(gw, settings, trigger="manual", dry=False):
     return run_id
 
 
-def _receipt_rows(gw, settings, rows):
+def _receipt_rows(gw, settings, rows, manual=False):
     """(앱 행 번호, 포닛 항목 번호) 목록을 하나씩 Receipt (하나가 실패해도 나머지는 진행)."""
     action = settings.get("pawnit_receipt_action") or 1064
+    allowed = set(settings.get("pawnit_receipt_sites") or [])
     for row_id, item_id in rows:
+        row = store.get_pawnit_item(row_id)
+        if allowed and row and row["site_code"] not in allowed and not manual:
+            store.update_pawnit_item(row_id, message=f"옵션 저장됨 · Receipt 자동은 {', '.join(sorted(allowed))}만")
+            continue
         try:
             ok = run_receipt(gw, [item_id], action).get(item_id)
             if ok:
@@ -268,5 +273,5 @@ def manual_save(gw, settings, row_id, tmpl_id, value_ids, battery, do_receipt):
                              variant_id=variant["id"], variant_name=variant["display_name"],
                              battery=int(battery) if battery else row["battery"], message="직접 저장")
     if do_receipt:
-        _receipt_rows(gw, settings, [(row_id, row["item_id"])])
+        _receipt_rows(gw, settings, [(row_id, row["item_id"])], manual=True)
     return store.get_pawnit_item(row_id)

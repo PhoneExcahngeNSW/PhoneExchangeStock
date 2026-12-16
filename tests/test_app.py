@@ -377,6 +377,21 @@ class TestPawnitMatch(unittest.TestCase):
         self.assertIn("배터리", r["missing"])
         self.assertFalse(r["sure"])
 
+    def test_samsung_battery_optional(self):
+        r = self.pm.analyse({"item_description": "SAMSUNG GALAXY S25 MOBILE PHONE 256GB SILVER IMEI:351 A TESTED"},
+                            self.cat, self.hist)
+        self.assertNotIn("배터리", r["missing"])
+        self.assertTrue(r["sure"])
+
+    def test_receipt_defaults(self):
+        fresh()
+        s = store.load_settings()
+        self.assertTrue(s["pawnit_auto"] and s["pawnit_receipt"])
+        self.assertEqual(s["pawnit_receipt_sites"], ["PE"])
+        s["pawnit_receipt"] = False
+        store.save_settings(s)
+        self.assertFalse(store.load_settings()["pawnit_receipt"])     # 한 번 끄면 계속 꺼짐
+
     def test_pro_vs_pro_max(self):
         r = self.pm.analyse({"item_description": "APPLE 128GB ORANGE IPHONE 17PRO IMEI:3512 A / 91% TESTED"},
                             self.cat, self.hist)

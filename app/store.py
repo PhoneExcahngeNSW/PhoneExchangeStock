@@ -72,6 +72,7 @@ DEFAULT_SETTINGS = {
     "pawnit_receipt_action": 1064,  # Odoo 'Receipt' 서버 동작 번호
     "pawnit_os_notify": True,       # 컴퓨터 알림도 띄우기
     "pawnit_sites": ["PE"],         # 처리할 지점(Site Code). 비면 전체
+    "pawnit_receipt_sites": ["PE"], # Receipt까지 자동으로 하는 지점
 }
 OBSOLETE = ("lookback_days", "recent_ratio", "trend_weight", "safety_days", "review_days",
             "default_lead_days")
@@ -93,6 +94,13 @@ def load_settings():
         pass
     for k in OBSOLETE:
         s.pop(k, None)
+    if s.get("pawnit_defaults") != 2:
+        # 1.3: 사장님 요청 — PE는 매일 자동 처리하고 확실한 것은 Receipt까지 (기본값)
+        s.update({"pawnit_auto": True, "pawnit_receipt": True, "pawnit_receipt_sites": ["PE"], "pawnit_defaults": 2})
+        try:
+            save_settings(s)
+        except OSError:
+            pass
     if os.environ.get("ODOO_API_KEY"):
         s["api_key"] = os.environ["ODOO_API_KEY"]
     return s

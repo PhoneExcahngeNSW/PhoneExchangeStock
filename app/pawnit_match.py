@@ -321,6 +321,8 @@ def _resolve_color(desc, d_up, tid, names, catalog, history):
     words = phrase.split()
     cand = [vid for vid, n in names.items() if all(w in n.upper().split() for w in words)]
     if len(cand) == 1:
+        if c and c.most_common(1)[0][0] != cand[0]:      # 과거에는 다른 색을 고른 적이 있으면 확인
+            return (cand[0], False, "색상 확인 필요")
         return (cand[0], True, "")
     if c:
         vid = c.most_common(1)[0][0]
@@ -331,6 +333,13 @@ def _resolve_color(desc, d_up, tid, names, catalog, history):
 def _history_guess(history, tid, attr):
     c = history.attr.get((tid, attr))
     return c.most_common(1)[0][0] if c else None
+
+
+def battery_optional(desc, tmpl_name=""):
+    """삼성 기기는 배터리 %가 없어도 됨 (있으면 저장)."""
+    d = (desc or "").upper()
+    return ("SAMSUNG" in d or "SMAUSNG" in d or "GALAXY" in d
+            or (tmpl_name or "").upper().startswith("GALAXY"))
 
 
 def analyse(item, catalog, history):
@@ -351,7 +360,7 @@ def analyse(item, catalog, history):
         res["missing"].append("기종")
     bat, _src = find_battery(desc)
     res["battery"] = bat
-    if bat is None:
+    if bat is None and not battery_optional(desc, res["tmpl_name"]):
         res["missing"].append("배터리")
     res["sure"] = (tid is not None and not why and not res["missing"] and not res["checks"]
                    and all(v["sure"] and v["id"] for v in res["values"].values()))

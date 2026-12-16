@@ -35,7 +35,8 @@ def view_pawnit(q):
     flt = q.get("f", "all")
     rec_on = s.get("pawnit_receipt")
     auto = (f"매일 <b>{int(s.get('pawnit_hour', 10))}시</b> 자동 실행" if s.get("pawnit_auto") else "자동 실행 <b>꺼짐</b>")
-    rec = ("확실한 항목은 <b>Receipt까지</b>" if rec_on else
+    rsites = s.get("pawnit_receipt_sites") or []
+    rec = (f"확실한 항목은 <b>Receipt까지</b>{' (' + ', '.join(S.esc(c) for c in rsites) + ')' if rsites else ''}" if rec_on else
            "확실한 항목은 <b>옵션 저장까지만</b> (Receipt는 설정에서 켜기)")
     sites = s.get("pawnit_sites") or []
     site_txt = ("처리 지점 <b>" + ", ".join(S.esc(c) for c in sites) + "</b>") if sites else "처리 지점 <b>전체</b>"
