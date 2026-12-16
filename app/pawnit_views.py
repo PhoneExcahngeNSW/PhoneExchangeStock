@@ -85,6 +85,8 @@ def view_pawnit(q):
         flags = "".join(f'<span class="miss">누락: {S.esc(m.replace(" 누락", ""))}</span>'
                         for m in (i["missing"] or "").split("|") if m)
         flags += "".join(f'<span class="chk">{S.esc(m)}</span>' for m in (i["checks"] or "").split("|") if m)
+        if i.get("note"):
+            flags += f'<span class="rep" style="background:#efeafe;color:#6d4fd8">노트: {S.esc(i["note"][:40])}</span>'
         if i["repair"]:
             flags += f'<span class="rep">수리: {S.esc(i["repair"][:80])}</span>'
         link = _odoo_link(i["item_id"])
@@ -152,6 +154,8 @@ def view_fix(q):
         <input type="hidden" name="row" value="{row['id']}"><input type="hidden" name="tmpl" value="{sug['tmpl_id'] or ''}">
         <div class="fixgrid" style="margin-top:14px">{attrs}
           <label>배터리 %</label><div><input type="number" name="battery" min="0" max="100" value="{S.esc(bat)}" style="width:100px"></div>
+          <label>노트</label><div><input type="text" name="note" value="{S.esc(sug['note'])}" style="width:320px" placeholder="예: 가액, 가배">
+            <small>배터리 80% 이하 → 가배 · 수리 필요 부품 → 가액 / 가백 / 가카</small></div>
         </div>
         <div class="toolbar" style="margin-top:18px"><button>저장</button>
           {rec_btn}
@@ -192,7 +196,7 @@ def handle_post(path, form, start):
             tmpl = int(form.get("tmpl", ["0"])[0])
             bat = form.get("battery", [""])[0].strip()
             row = pawnit.manual_save(engine.make_gateway(s), s, row_id, tmpl, vals, int(bat) if bat else None,
-                                     form.get("receipt", [""])[0] == "1")
+                                     form.get("receipt", [""])[0] == "1", form.get("note", [""])[0].strip())
             lab = STATUS.get(row["status"], ("",))[0]
             return S.redirect(start, f"/pawnit?run={row['run_id']}&f=pending", msg=f"{row['name']}: {lab} — {row['message']}")
         except Exception as e:

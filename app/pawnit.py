@@ -134,7 +134,7 @@ def _row(item, res, status, message="", variant=None):
             "variant_name": variant["display_name"] if variant else "",
             "vals": json.dumps(vals, ensure_ascii=False), "battery": res["battery"],
             "missing": "|".join(res["missing"]), "checks": "|".join(res["checks"]), "repair": res["repair"],
-            "message": message}
+            "message": message, "note": res.get("note", item.get("note") or "")}
 
 
 def process(gw, settings, trigger="manual", dry=False):
@@ -157,6 +157,9 @@ def process(gw, settings, trigger="manual", dry=False):
                 res["battery"] = it["battery_health"]
                 res["sure"] = res["sure"] or (not res["missing"] and not res["checks"] and res["tmpl_id"] and
                                               all(v["sure"] and v["id"] for v in res["values"].values()))
+            if it.get("battery_health") and "가배" not in res["codes"] and it["battery_health"] <= 80:
+                res["codes"] = pm.repair_codes(it["item_description"], it["battery_health"])
+            res["note"] = pm.merge_note(it.get("note"), res["codes"])
             held = bool(it.get("hold_ends_on")) and it["hold_ends_on"] > today
             if it.get("product_id"):
                 # 사장님이 이미 SKU를 지정한 항목은 건드리지 않고, Receipt만 대상
@@ -188,7 +191,8 @@ def process(gw, settings, trigger="manual", dry=False):
                 continue
             try:
                 bat = res["battery"] if not it.get("battery_health") else None
-                save_item(gw, it["id"], res["tmpl_id"], ids, variant["id"], bat)
+                note = res["note"] if res["note"] != (it.get("note") or "").strip() else None
+                save_item(gw, it["id"], res["tmpl_id"], ids, variant["id"], bat, note)
                 msg = "옵션 저장됨" + (f" · 홀드 {it['hold_ends_on']}까지 Receipt 대기" if held else "")
                 row_id = store.add_pawnit_item(run_id, _row(it, res, "saved", msg, variant))
                 if not held:
@@ -291,21 +295,24 @@ def suggest_for(gw, row, tmpl_id=None):
             attrs.append({"attr": attr, "selected": vid, "sure": ok, "note": note,
                           "options": [(v, ctx.catalog.values[v]["name"]) for v in vids if v in ctx.catalog.values]})
     templates = sorted(((t, x["name"]) for t, x in ctx.catalog.tmpl.items()), key=lambda x: x[1].lower())
-    return {"tmpl_id": tid, "attrs": attrs, "templates": templates, "battery": res["battery"]}
+    bat = row["battery"] if row["battery"] is not None else res["battery"]
+    note = row.get("note") or pm.merge_note("", pm.repair_codes(row["description"], bat))
+    return {"tmpl_id": tid, "attrs": attrs, "templates": templates, "battery": res["battery"], "note": note}
 
 
-def manual_save(gw, settings, row_id, tmpl_id, value_ids, battery, do_receipt):
+def manual_save(gw, settings, row_id, tmpl_id, value_ids, battery, do_receipt, note=None):
     row = store.get_pawnit_item(row_id)
     ctx = Context.__new__(Context)
     ctx.gw = gw
     variant = ctx.find_variant(int(tmpl_id), value_ids)
     if not variant:
         raise OdooError("이 옵션 조합의 SKU가 Odoo에 없습니다. 템플릿에 옵션 값을 먼저 추가하세요.")
-    save_item(gw, row["item_id"], int(tmpl_id), value_ids, variant["id"], battery or None)
+    save_item(gw, row["item_id"], int(tmpl_id), value_ids, variant["id"], battery or None, note)
     tname = gw.call("product.template", "read", ids=[int(tmpl_id)], fields=["name"])[0]["name"]
     store.update_pawnit_item(row_id, status="saved", tmpl_id=int(tmpl_id), tmpl_name=tname,
                              variant_id=variant["id"], variant_name=variant["display_name"],
-                             battery=int(battery) if battery else row["battery"], message="직접 저장")
+                             battery=int(battery) if battery else row["battery"], message="직접 저장",
+                             note=note if note is not None else row.get("note"))
     if do_receipt:
         _receipt_rows(gw, settings, [(row_id, row["item_id"])], manual=True)
     return store.get_pawnit_item(row_id)

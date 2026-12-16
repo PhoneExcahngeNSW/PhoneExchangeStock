@@ -85,7 +85,7 @@ def find_battery(desc):
     m = re.search(r"\bBAT(?:TERY|T)?\s*(?:HEALTH)?\s*[:=]?\s*(\d{2,3})\b", d)
     if m and 40 <= int(m.group(1)) <= 100:
         return int(m.group(1)), "battery"
-    m = re.search(r"(?<![A-Z0-9])[NSABCDF]\s*/\s*(\d{2,3})(?!\d)", d)        # A/100
+    m = re.search(r"(?<![A-Z0-9])[NSABCDF]\s*/\s*(\d{2,3})(?![\d.]|\s*(?:GB|TB|G\b|MM|INCH))", d)  # A/100 (S / 64GB 제외)
     if m and 40 <= int(m.group(1)) <= 100:
         return int(m.group(1)), "등급/숫자"
     m = re.search(r"(?<!\d)(\d{2,3})\s*/\s*[NSABCDF](?![A-Z0-9])", d)        # 90/B
@@ -342,6 +342,48 @@ def battery_optional(desc, tmpl_name=""):
             or (tmpl_name or "").upper().startswith("GALAXY"))
 
 
+# ---- 노트용 수리 표시 (가액·가배·가백·가카) ----
+_FIX = (r"(NEED|NEEDS|NEEDED|CHANGE|CHANGED|CHNAGE|REPLACE|REPLACED|REPALCED|REPLACEMENT|NEW|AFTERMARKET|AFTER MARKET|"
+        r"FAKE|COPY|THIRD|3RD|NOT ORIGINAL|NON ORIGINAL|NOT GENUINE|UNKNOWN PART")
+_FIX_ONLY = _FIX + r")"
+_FIX_OR_BROKEN = _FIX + r"|CRACK|CRACKED|BROKEN|BROKE|DAMAGE|DAMAGED)"
+REPAIR_PARTS = [  # (노트 표시, 부품 단어, 깨짐만 적혀도 표시?)
+    ("가액", r"SCREEN|SCREN|LCD|DISPLAY|OLED|FRONT GLASS", True),
+    ("가배", r"BATTERY|BTTERY|BATERY|BATTERIES|BATT", False),
+    ("가백", r"BACK ?GLASS|BACK|HOUSING|REAR GLASS", True),
+    ("가카", r"CAMERA|CAMEARA|CAMENRA|CAMRA", True),
+]
+REPAIR_DIRECT = [("가액", r"GA ?(AEK|EG|EGG)|가액"), ("가배", r"GA ?BAE|가배|가베"), ("가백", r"GA ?BAEK|가백"), ("가카", r"GA ?KA|가카")]
+REPAIR_ORDER = ("가액", "가배", "가백", "가카")
+
+
+def repair_codes(desc, battery=None, limit=80):
+    """설명 → 노트에 적을 수리 표시. 배터리가 limit% 이하이면 가배."""
+    d = " " + strip_ids(desc) + " "
+    out = set()
+    for code, pat in REPAIR_DIRECT:
+        if re.search(r"(?<![A-Z])(" + pat + r")(?![A-Z])", d):
+            out.add(code)
+    for clause in re.split(r"[/,;|]", d):
+        for code, part, broken_ok in REPAIR_PARTS:
+            if (re.search(r"\b(" + part + r")", clause)
+                    and re.search(r"\b" + (_FIX_OR_BROKEN if broken_ok else _FIX_ONLY) + r"\b", clause)):
+                out.add(code)
+    if battery is not None and battery <= limit:
+        out.add("가배")
+    return [c for c in REPAIR_ORDER if c in out]
+
+
+def merge_note(note, codes):
+    """기존 노트는 그대로 두고 빠진 수리 표시만 붙인다 (가베는 가배로 본다)."""
+    note = (note or "").strip()
+    have = note.replace("가베", "가배")
+    add = [c for c in codes if c not in have]
+    if not add:
+        return note
+    return (note + ", " if note else "") + ", ".join(add)
+
+
 def analyse(item, catalog, history):
     """포닛 항목 하나 → 추천 결과 dict."""
     desc = item.get("item_description") or ""
@@ -362,6 +404,7 @@ def analyse(item, catalog, history):
     res["battery"] = bat
     if bat is None and not battery_optional(desc, res["tmpl_name"]):
         res["missing"].append("배터리")
+    res["codes"] = repair_codes(desc, bat)
     res["sure"] = (tid is not None and not why and not res["missing"] and not res["checks"]
                    and all(v["sure"] and v["id"] for v in res["values"].values()))
     return res

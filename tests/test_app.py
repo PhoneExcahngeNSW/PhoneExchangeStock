@@ -397,6 +397,20 @@ class TestPawnitMatch(unittest.TestCase):
         for v in ("https://github.com/A/B/releases/tag/v1.0.1", "A/B", "github.com/A/B.git", " https://github.com/A/B/ "):
             self.assertEqual(updater.clean_repo(v), "A/B")
 
+    def test_repair_codes(self):
+        rc = self.pm.repair_codes
+        self.assertEqual(rc("IPHONE 12 B 72% BATTERY NEEDS TO BE REPLACED TESTED", 72), ["가배"])
+        self.assertEqual(rc("IPHONE 12 B 90% TESTED", 80), ["가배"])            # 80% 이하
+        self.assertEqual(rc("IPHONE 12 B 81% TESTED", 81), [])
+        self.assertEqual(rc("C / 89% / BACK NEED TO BE CHANGE TESTED", 89), ["가백"])
+        self.assertEqual(rc("B NEED NEW BATTERY AND SCREEN TESTED", None), ["가액", "가배"])
+        self.assertEqual(rc("C 86% CAMERA AND SCREEN NEED TO BE REPLACED / 70% BATTERY", 70), ["가액", "가배", "가카"])
+        self.assertEqual(rc("IMEI:351234567 MAC:BACK12 A 100% TESTED", 100), [])   # IMEI·MAC 안의 글자는 무시
+        self.assertEqual(self.pm.find_battery("GALAXY TAB S6 LITE BLACK S / 64GB / WIFI TESTED")[0], None)
+        self.assertEqual(self.pm.find_battery("IPHONE 13 A/100 TESTED")[0], 100)
+        self.assertEqual(self.pm.merge_note("No. 백", ["가배"]), "No. 백, 가배")
+        self.assertEqual(self.pm.merge_note("가베", ["가배"]), "가베")
+
     def test_pro_vs_pro_max(self):
         r = self.pm.analyse({"item_description": "APPLE 128GB ORANGE IPHONE 17PRO IMEI:3512 A / 91% TESTED"},
                             self.cat, self.hist)

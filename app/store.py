@@ -184,6 +184,8 @@ def _db():
         vendor_id INTEGER, vendor_name TEXT, excluded INTEGER DEFAULT 0, updated_at TEXT
     );
     """)
+    if "note" not in {r[1] for r in conn.execute("PRAGMA table_info(pawnit_items)")}:
+        conn.execute("ALTER TABLE pawnit_items ADD COLUMN note TEXT")
     have = {r[1] for r in conn.execute("PRAGMA table_info(lines)")}
     for col, typ in EXTRA_COLS.items():
         if col not in have:
@@ -497,7 +499,7 @@ def list_pawnit_runs(limit=30):
 
 def add_pawnit_item(run_id, row):
     cols = ["item_id", "name", "site_code", "staff", "description", "status", "tmpl_id", "tmpl_name",
-            "variant_id", "variant_name", "vals", "battery", "missing", "checks", "repair", "message"]
+            "variant_id", "variant_name", "vals", "battery", "missing", "checks", "repair", "message", "note"]
     with _lock, _db() as c:
         return c.execute(f"INSERT INTO pawnit_items(run_id, {', '.join(cols)}, updated_at) VALUES "
                          f"(?, {', '.join('?' * len(cols))}, ?)",
