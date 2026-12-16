@@ -86,6 +86,11 @@ def pyinstaller(ver):
     if sys.platform == "darwin":
         args += ["--osx-bundle-identifier", BUNDLE_ID]
     try:
+        import certifi  # noqa: F401  (HTTPS 인증서 목록 — 없으면 Odoo·GitHub 접속이 실패)
+        args += ["--collect-data", "certifi", "--hidden-import", "certifi"]
+    except ImportError:
+        sys.exit("먼저 'pip install certifi' 를 실행하세요.")
+    try:
         import tzdata  # noqa: F401  (Windows에는 시간대 정보가 없어서 함께 넣음)
         args += ["--collect-data", "tzdata", "--hidden-import", "tzdata"]
     except ImportError:

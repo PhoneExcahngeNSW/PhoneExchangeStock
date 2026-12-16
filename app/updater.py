@@ -24,6 +24,10 @@ import zipfile
 from . import build_info, store
 from .version import LAUNCHER_API, VERSION
 
+from . import netssl
+
+netssl.setup()   # 설치한 앱에서도 HTTPS 인증서가 있도록
+
 _log = logging.getLogger(__name__)
 API = os.environ.get("REORDER_UPDATE_API", "https://api.github.com")   # 테스트 때만 바꿈
 _state = {"checked_at": 0, "result": None, "error": None}

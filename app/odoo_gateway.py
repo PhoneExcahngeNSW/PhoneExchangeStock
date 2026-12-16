@@ -7,6 +7,10 @@ import json
 import urllib.error
 import urllib.request
 
+from . import netssl
+
+netssl.setup()   # 설치한 앱에서도 HTTPS 인증서가 있도록
+
 PO_ORIGIN = "AUTO-REORDER"
 PAGE = 2000
 

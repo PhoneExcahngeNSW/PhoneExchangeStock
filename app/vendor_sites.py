@@ -9,6 +9,10 @@ import re
 import urllib.parse
 import urllib.request
 
+from . import netssl
+
+netssl.setup()   # 설치한 앱에서도 HTTPS 인증서가 있도록
+
 UA = "Mozilla/5.0 (parts-reorder-app)"
 _CODE = re.compile(r"^\[[^\]]*\]\s*")
 
