@@ -125,6 +125,26 @@ def run_receipt(gw, item_ids, action_id):
     return {r["id"]: bool(r["is_receipted"]) for r in rows}
 
 
+def received_location(gw, item_id):
+    """Receipt 후 실제로 들어간 위치와 지점별로 정해진 위치(pawnit.stock.location)를 비교.
+    반환: (맞음 여부 또는 None(확인 불가), 실제 위치, 정해진 위치)"""
+    try:
+        it = gw.call(MODEL, "read", ids=[item_id], fields=["site_code", "imei_number", "serial_number"])[0]
+        want = gw.search_read("pawnit.stock.location", [["site_code", "=", it["site_code"]]], ["location_id"], limit=1)
+        lot = (it.get("imei_number") or it.get("serial_number") or "").strip()
+        if not want or not want[0]["location_id"] or not lot:
+            return None, "", ""
+        ml = gw.search_read("stock.move.line", [["lot_id.name", "=", lot], ["state", "=", "done"]],
+                            ["location_dest_id"], limit=1, order="date desc")
+        if not ml:
+            return None, "", want[0]["location_id"][1]
+        got = ml[0]["location_dest_id"]
+        return got[0] == want[0]["location_id"][0], got[1], want[0]["location_id"][1]
+    except Exception as e:   # noqa: BLE001  확인만 하는 것이라 실패해도 Receipt 결과는 그대로
+        _log.warning("입고 위치 확인 실패: %s", e)
+        return None, "", ""
+
+
 def _row(item, res, status, message="", variant=None):
     vals = {k: {"id": v["id"], "name": v["name"], "sure": v["sure"]} for k, v in res["values"].items()}
     return {"item_id": item["id"], "name": item["name"], "site_code": item["site_code"],
@@ -226,7 +246,14 @@ def _receipt_rows(gw, settings, rows, manual=False):
         try:
             ok = run_receipt(gw, [item_id], action).get(item_id)
             if ok:
-                store.update_pawnit_item(row_id, status="receipted", message="Receipt 완료")
+                good, got, want = received_location(gw, item_id)
+                if good is False:
+                    msg = f"Receipt 완료 · ⚠ 입고 위치가 {got} (정해진 위치: {want})"
+                    store.add_notification(f"{row['name'] if row else item_id} 입고 위치 확인 필요", msg, "warn",
+                                           f"/pawnit?run={row['run_id']}" if row else "/pawnit")
+                else:
+                    msg = "Receipt 완료" + (f" · {got}" if got else "")
+                store.update_pawnit_item(row_id, status="receipted", message=msg)
             else:
                 store.update_pawnit_item(row_id, message="Receipt 실행했지만 입고 표시가 안 됨 — Odoo에서 확인")
         except OdooError as e:
