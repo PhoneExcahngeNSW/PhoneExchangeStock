@@ -12,7 +12,7 @@ EXTRA_CSS = """
 .miss{background:#fdecec;color:#b42318;border-radius:9px;padding:2px 8px;font-size:12px;margin:2px 4px 0 0;display:inline-block}
 .chk{background:#fff1e6;color:#c4320a;border-radius:9px;padding:2px 8px;font-size:12px;margin:2px 4px 0 0;display:inline-block}
 .rep{background:#f3e8ff;color:#7a3ec2;border-radius:9px;padding:2px 8px;font-size:12px;margin:2px 4px 0 0;display:inline-block}
-td.desc{white-space:normal;min-width:340px;max-width:520px;font-size:13px}td.sug{white-space:normal;min-width:220px;font-size:13px}
+td.desc{white-space:normal;min-width:220px;font-size:12.5px}td.sug{white-space:normal;min-width:170px;font-size:12.5px}
 .vchip{display:inline-block;border:1px solid #e3e6ec;border-radius:9px;padding:1px 7px;margin:2px 3px 0 0;font-size:12px}
 .vchip.unsure{border-color:#f3c7a8;background:#fff8f2}
 .fixgrid{display:grid;grid-template-columns:160px 1fr;gap:10px 14px;align-items:center;max-width:760px}

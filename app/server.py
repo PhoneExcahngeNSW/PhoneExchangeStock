@@ -79,6 +79,41 @@ tr.shop td,tr.grp td{cursor:pointer;user-select:none}.caret{display:inline-block
 tr.closed .caret{transform:rotate(-90deg)}tr.shop td small{font-weight:400}
 .shopsel{margin-left:14px;font-weight:400;font-size:13px;color:#c9d3ea}
 button.mini{margin-top:4px}button.mini.undo{color:#475467!important;border-color:#cfd4dc!important}.s-wait{background:#fff1e6;color:#c4320a;margin-left:4px}
+/* ---- 디자인 다듬기 (1.2) ---- */
+:root{--bg:#f4f6fb;--line:#e6e9f0;--ink:#172033;--sub:#6b7489;--brand:#3b5bdb;--navy:#151f38}
+body{background:var(--bg);color:var(--ink);font-size:13.5px;-webkit-font-smoothing:antialiased}
+header{background:var(--navy);padding:10px 22px;position:sticky;top:0;z-index:30;box-shadow:0 2px 10px rgba(10,20,40,.18)}
+header nav a{padding:6px 10px;border-radius:7px;font-weight:600;font-size:13.5px}
+header nav a.on{background:rgba(255,255,255,.12)}header nav{gap:2px}
+main{padding:18px 22px;max-width:none}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.card h2{font-size:17px;margin:0 0 10px}
+.kpis{gap:10px;margin-bottom:14px}.kpi{border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:120px;
+ box-shadow:0 1px 2px rgba(16,24,40,.04)}.kpi b{font-size:20px}.kpi span{font-size:11.5px;color:var(--sub)}
+button,.btn{height:34px;border-radius:8px;background:var(--brand);border-color:var(--brand);font-size:13.5px}
+button:hover,.btn:hover{background:#2f4bc4;border-color:#2f4bc4}
+.sm,button.mini{height:26px;font-size:12px}
+table{font-size:13px}th,td{padding:6px 8px}
+th{position:sticky;top:52px;z-index:5;background:#f7f8fb;font-size:11.5px;letter-spacing:.2px;text-transform:none;border-bottom:1px solid var(--line)}
+tbody tr.item:hover td{background:#f9fafe}
+tr.shop td{background:#e9edfb;color:#1c2b5a;font-size:14px;border-top:8px solid #fff;border-bottom:1px solid #d6ddf5}
+tr.shop td small{color:#5a6a99}label.shopsel{display:inline;margin:0 0 0 14px;color:#3c4c7c;font-size:12.5px;font-weight:500}
+tr.grp td{background:#f7f8fb;color:#344054;font-size:13px}
+td.c,th.c{text-align:center}
+table.rt{table-layout:fixed}table.rt td{vertical-align:middle}
+table.rt td.name{white-space:normal;line-height:1.35}
+table.rt td.name .pn{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+table.rt td.name code{font-size:11px;color:#8a93a6;background:none;padding:0}
+table.rt td small{color:var(--sub);font-size:11px}
+.dot{display:inline-block;vertical-align:middle;margin:0 6px 0 0;font-size:10.5px;font-weight:700;border-radius:6px;padding:1px 6px}
+table.rt td.name .nm{display:flex;align-items:flex-start;gap:0}table.rt td.name .nm .pn{flex:1;min-width:0}
+.dot.t-repair{background:#f3e8ff;color:#7a3ec2}.dot.t-accessory{background:#e0f5f5;color:#0e7c7b}
+td.qty{white-space:nowrap}td.qty input[type=number]{width:58px;margin-right:4px;padding:4px 6px;height:28px}
+select.vsel{width:100%;max-width:180px;height:28px;padding:2px 6px;font-size:12.5px}
+td.stc{white-space:normal}td.stc button.mini{margin:0 0 0 4px}
+.neg{color:#c4320a;font-weight:600}
+.wrap{overflow-x:visible}
+@media (max-width:1100px){table.rt col:nth-child(6){width:150px!important}table.rt col:nth-child(7){width:130px!important}}
 """
 
 
@@ -222,8 +257,8 @@ def view_home(q):
             n = sum(1 for x in visible if x["shop_id"] == sid and x["state"] == "draft")
             total = sum(x["qty_to_order"] for x in visible if x["shop_id"] == sid and x["state"] == "draft")
             nov = sum(1 for x in visible if x["shop_id"] == sid and x["state"] == "no_vendor")
-            rows.append(f'<tr class="shop" data-shop="{sid}"><td colspan="11"><span class="caret">▼</span> {esc(cur_shop)} '
-                        f'<small style="color:#c9d3ea">· 발주 대상 {n}개 품목, {fmt(total)}개'
+            rows.append(f'<tr class="shop" data-shop="{sid}"><td colspan="7"><span class="caret">▼</span> {esc(cur_shop)} '
+                        f'<small>· 발주 대상 {n}개 품목, {fmt(total)}개'
                         f'{f" · 공급업체 없음 {nov}" if nov else ""}</small>'
                         f'<label class="shopsel" onclick="event.stopPropagation()"><input type="checkbox" class="shopall" data-shop="{sid}" checked> 이 매장 전체 선택 '
                         f'(<span class="selcnt" data-shop="{sid}">{n}</span>개 선택됨)</label></td></tr>')
@@ -235,7 +270,7 @@ def view_home(q):
                         (x["vendor_name"] if x["state"] not in ("no_vendor", "excluded", "skipped") else "") == vkey)
             cart = (f' <a class="btn sec sm" style="margin-left:12px" onclick="event.stopPropagation()" href="/cart?run={run["id"]}&vendor={l["vendor_id"]}&shop={sid}">🛒 장바구니용</a>'
                     if vkey else "")
-            rows.append(f'<tr class="grp" data-shop="{sid}" data-grp="{gid}"><td colspan="11"><span class="caret">▼</span> '
+            rows.append(f'<tr class="grp" data-shop="{sid}" data-grp="{gid}"><td colspan="7"><span class="caret">▼</span> '
                         f'{esc(vkey or "공급업체 미지정 · 제외 · 발주 불필요")} <small>({cnt_g})</small>{cart}</td></tr>')
         st, cls = STATE_LABEL[l["state"]]
         selectable = l["state"] in ("draft", "no_vendor", "excluded")
@@ -258,15 +293,22 @@ def view_home(q):
         else:
             oosbtn = ""
         vcell = vendor_select(l) or esc(l["vendor_name"])
-        rows.append(f"""<tr id="row-{l['id']}" class="item {'off' if l['state'] in hidden else ''}" data-shop="{sid}" data-grp="{gid}"><td>{chk}</td>
-          <td class="l"><span class="tag t-{l['reorder_type']}">{TYPE_LABEL.get(l['reorder_type'], '')}</span></td>
-          <td class="l">{esc(l['product_name'])}{wait}</td>
-          <td>{fmt(l['sold_qty'])}</td><td>{fmt(l['repair_qty'])}</td><td>{fmt(-l['return_qty']) if l['return_qty'] else ''}</td>
-          <td><b>{fmt(l['used_qty'])}</b></td><td>{fmt(l['shop_stock']) if l['shop_stock'] is not None else '<small>재고관리 X</small>'}</td>
-          <td>{qty} {esc(l['uom_name'])}{pack}</td>
+        code, name = "", l["product_name"] or ""
+        if name.startswith("[") and "]" in name:
+            code, name = name[1:name.index("]")], name[name.index("]") + 1:].strip()
+        used = [f"판매 {fmt(l['sold_qty'])}" if l["sold_qty"] else "", f"수리 {fmt(l['repair_qty'])}" if l["repair_qty"] else "",
+                f"반품 {fmt(l['return_qty'])}" if l["return_qty"] else ""]
+        stock = (f'<span class="{"neg" if (l["shop_stock"] or 0) < 0 else ""}">{fmt(l["shop_stock"])}</span>'
+                 if l["shop_stock"] is not None else '<small title="재고관리 안 하는 품목">—</small>')
+        rows.append(f"""<tr id="row-{l['id']}" class="item {'off' if l['state'] in hidden else ''}" data-shop="{sid}" data-grp="{gid}"><td class="c">{chk}</td>
+          <td class="l name"><div class="nm"><span class="dot t-{l['reorder_type']}">{TYPE_LABEL.get(l['reorder_type'], '')}</span>
+            <span class="pn" title="{esc(l['product_name'])}">{esc(name)}{f' <code>{esc(code)}</code>' if code else ''}</span></div>{wait}</td>
+          <td><b>{fmt(l['used_qty'])}</b><br><small>{' · '.join(x for x in used if x)}</small></td>
+          <td>{stock}</td>
+          <td class="qty">{qty}<small>{esc(l['uom_name'])}</small>{pack}</td>
           <td class="l">{vcell}</td>
-          <td class="l"><span class="tag st {cls}">{st}</span>{saved}<br>{po}<small class="nt">{esc(l['note'])}</small><br>{oosbtn}</td></tr>""")
-    table = "".join(rows) or '<tr><td colspan="11" class="l">이 기간에 사용한 수리부품·악세사리가 없습니다.</td></tr>'
+          <td class="l stc"><span class="tag st {cls}">{st}</span>{saved} {oosbtn}<br>{po}<small class="nt">{esc(l['note'])}</small></td></tr>""")
+    table = "".join(rows) or '<tr><td colspan="7" class="l">이 기간에 사용한 수리부품·악세사리가 없습니다.</td></tr>'
     errbox = f'<div class="flash err">이 조회는 실패했습니다: {esc(run["error"])}</div>' if run["error"] else ""
     toggle = (f'<span class="seg"><a href="/?run={run["id"]}" class="{"" if show_all else "on"}">발주 대상만</a>'
               f'<a href="/?run={run["id"]}&all=1" class="{"on" if show_all else ""}">전체 {len(lines)}개 (제외·사용량 0 포함)</a></span>')
@@ -292,8 +334,9 @@ def view_home(q):
       <div class="toolbar"><button type="button" class="sec sm" onclick="foldAll(false)">▾ 모두 펼치기</button>
         <button type="button" class="sec sm" onclick="foldAll(true)">▸ 모두 접기</button>{toggle}</div></div>
     <form method="post" action="/order" class="wrap" data-loading="Odoo에 발주(RFQ)를 만드는 중입니다…">{csrf_field()}<input type="hidden" name="run" value="{run['id']}">
-    <table><thead><tr><th></th><th class="l">구분</th><th class="l">품목</th><th>판매</th><th>수리 사용</th><th>반품</th>
-      <th>사용량</th><th>매장 현재고</th><th>발주수량</th><th class="l">공급업체</th><th class="l">상태 · 발주서</th></tr></thead>
+    <table class="rt"><colgroup><col style="width:34px"><col><col style="width:120px"><col style="width:70px">
+      <col style="width:120px"><col style="width:190px"><col style="width:170px"></colgroup>
+      <thead><tr><th class="c"></th><th class="l">품목</th><th>사용량</th><th>현재고</th><th>발주수량</th><th class="l">공급업체</th><th class="l">상태</th></tr></thead>
       <tbody>{table}</tbody></table>
     <div class="row" style="margin-top:14px"><button class="lg">📝 선택 항목 Odoo 발주(RFQ) 생성</button>
       <small>매장 × 공급업체별로 견적요청 초안이 만들어지고, 각 매장 창고로 입고되도록 설정됩니다.
