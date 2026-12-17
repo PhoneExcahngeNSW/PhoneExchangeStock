@@ -315,7 +315,7 @@ def view_dashboard(q):
         <div class="card"><h3>자동 입고 상태</h3>
           <ul class="list">
             <li><span class="ic {'ok' if auto else 'warn'}">{ICONS['runs']}</span><div><b>{nxt}</b><small>{last}</small></div></li>
-            <li><span class="ic {'ok' if s.get('pawnit_receipt') else 'warn'}">{ICONS['pawnit']}</span><div><b>{rec}</b><small>확실한 항목만 · 홀드 끝난 항목만</small></div></li>
+            <li><span class="ic {'ok' if s.get('pawnit_receipt') else 'warn'}">{ICONS['pawnit']}</span><div><b>{rec}</b><small>확실한 항목만 · 홀드 기다리지 않음</small></div></li>
           </ul><a class="btn sec sm" href="/settings#pawnit">설정 바꾸기</a></div>
         <div class="card"><h3>직원 설명 완성도 · 30일</h3>
           <div class="ring">{_ring(pct)}<div><b style="font-size:15px">{tot - miss} / {tot}건</b><br><small>모델·용량·색상·등급·배터리가<br>빠짐없이 적힌 비율</small></div></div>
@@ -1107,7 +1107,7 @@ def view_settings(q):
       <div class="row"><span>실행 시각</span><input type="number" min="0" max="23" name="pawnit_hour" value="{s.get('pawnit_hour', 10)}" style="width:70px"> 시
         <small>그 시각에 앱이 꺼져 있었으면, 그날 앱을 켠 뒤 바로 실행합니다.</small></div>
       <label><input type="checkbox" name="pawnit_receipt" {'checked' if s.get('pawnit_receipt') else ''}> 확실한 항목은 Receipt까지 실행
-        <span class="hint">(끄면 옵션·SKU 저장까지만. 홀드 기간이 안 끝난 항목은 어느 쪽이든 Receipt 안 함)</span></label>
+        <span class="hint">(끄면 옵션·SKU 저장까지만. 켜면 홀드 기간과 상관없이 바로 Receipt)</span></label>
       <label>Receipt까지 자동으로 할 지점 <span class="hint">(다른 지점은 옵션·SKU 저장까지만)</span></label>
       {pawnit_sites_box(s, "pawnit_receipt_sites")}
       {autostart_box()}

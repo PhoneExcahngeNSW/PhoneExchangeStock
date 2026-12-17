@@ -8,7 +8,7 @@
 """
 import json
 import logging
-from datetime import date
+from datetime import date  # noqa: F401
 import subprocess
 import sys
 import threading
@@ -169,7 +169,6 @@ def process(gw, settings, trigger="manual", dry=False):
         _cache["ctx"], _cache["at"] = ctx, __import__("time").time()
         items = pending_items(gw, settings.get("pawnit_sites") or None)
         sure_rows = []
-        today = date.today().isoformat()
         for it in items:
             res = pm.analyse(it, ctx.catalog, ctx.history)
             if it.get("battery_health") and "배터리" in res["missing"]:      # Odoo에 직접 넣어 둔 배터리
@@ -180,7 +179,6 @@ def process(gw, settings, trigger="manual", dry=False):
             if it.get("battery_health") and "가배" not in res["codes"] and it["battery_health"] <= 80:
                 res["codes"] = pm.repair_codes(it["item_description"], it["battery_health"])
             res["note"] = pm.merge_note(it.get("note"), res["codes"])
-            held = bool(it.get("hold_ends_on")) and it["hold_ends_on"] > today
             if it.get("product_id"):
                 # 사장님이 이미 SKU를 지정한 항목은 건드리지 않고, Receipt만 대상
                 variant = {"id": it["product_id"][0], "display_name": it["product_id"][1]}
@@ -191,10 +189,9 @@ def process(gw, settings, trigger="manual", dry=False):
                 if res["missing"]:      # 설명이 빠진 항목은 SKU가 있어도 자동 Receipt 하지 않음
                     store.add_pawnit_item(run_id, _row(it, res, "pending", "이미 SKU 지정됨 · 설명 누락 확인 필요", variant))
                     continue
-                msg = "이미 SKU 지정됨" + (f" · 홀드 {it['hold_ends_on']}까지" if held else "")
+                msg = "이미 SKU 지정됨 · Receipt 대상"
                 row_id = store.add_pawnit_item(run_id, _row(it, res, "preview" if dry else "saved", msg, variant))
-                if not held:
-                    sure_rows.append((row_id, it["id"]))
+                sure_rows.append((row_id, it["id"]))
                 continue
             if not res["sure"]:
                 store.add_pawnit_item(run_id, _row(it, res, "pending"))
@@ -206,17 +203,16 @@ def process(gw, settings, trigger="manual", dry=False):
                 store.add_pawnit_item(run_id, _row(it, res, "pending"))
                 continue
             if dry:
-                msg = "저장 예정" + (f" · 홀드 {it['hold_ends_on']}까지 Receipt 대기" if held else " · Receipt 대상")
+                msg = "저장 예정 · Receipt 대상"
                 store.add_pawnit_item(run_id, _row(it, res, "preview", msg, variant))
                 continue
             try:
                 bat = pm.save_battery(res["battery"], res["codes"]) if not it.get("battery_health") else None
                 note = res["note"] if res["note"] != (it.get("note") or "").strip() else None
                 save_item(gw, it["id"], res["tmpl_id"], ids, variant["id"], bat, note)
-                msg = "옵션 저장됨" + (f" · 홀드 {it['hold_ends_on']}까지 Receipt 대기" if held else "")
+                msg = "옵션 저장됨"
                 row_id = store.add_pawnit_item(run_id, _row(it, res, "saved", msg, variant))
-                if not held:
-                    sure_rows.append((row_id, it["id"]))
+                sure_rows.append((row_id, it["id"]))
             except OdooError as e:
                 store.add_pawnit_item(run_id, _row(it, res, "error", str(e)[:300], variant))
         if receipt and sure_rows:

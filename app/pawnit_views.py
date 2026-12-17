@@ -42,7 +42,7 @@ def view_pawnit(q):
     site_txt = ("처리 지점 <b>" + ", ".join(S.esc(c) for c in sites) + "</b>") if sites else "처리 지점 <b>전체</b>"
     top = f"""<div class="card"><div class="row" style="justify-content:space-between">
       <div><h2 style="margin:0 0 6px">포닛 입고</h2><small>{site_txt} <a href="/settings#pawnit">바꾸기</a> · {auto} · {rec} ·
-      홀드 기간이 안 끝난 항목은 Receipt 하지 않음</small></div>
+      홀드 기간과 상관없이 바로 Receipt</small></div>
       <form method="post" action="/pawnit/run" data-loading="포닛 항목을 읽고 처리하는 중… (1분 정도)" class="toolbar">{S.csrf_field()}
         <button name="dry" value="1" class="sec lg" title="Odoo에 아무것도 저장하지 않고 결과만 봅니다">👀 미리보기</button>
         <button class="lg" onclick="return confirm('확실한 항목을 Odoo에 저장합니다{' (Receipt 포함)' if rec_on else ''}. 계속할까요?')">▶ 지금 실행</button></form></div></div>"""
