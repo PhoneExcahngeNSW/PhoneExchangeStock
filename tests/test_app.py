@@ -439,3 +439,12 @@ class TestPawnitMatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelTokenTests(unittest.TestCase):
+    def test_s_prefix_and_percent(self):
+        from app import pawnit_match as pm
+        self.assertIn("S24", pm.tokens("SAMSUNG S24 MOBILE PHONE 256GB BLACK N OPEN"))
+        self.assertNotIn("%", pm.tokens("APPLE IPHONE 17 256GB LAVENDER A/ 97% TESTED"))
+        self.assertFalse(pm._brand_ok("APPLE IPAD A16 128GB PINK", "Galaxy A16"))
+        self.assertTrue(pm._brand_ok("APPLE IPHONE 17 256GB", "iPhone 17"))

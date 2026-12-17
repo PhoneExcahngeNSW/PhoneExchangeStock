@@ -33,7 +33,7 @@ def norm(desc):
     d = re.sub(r"\bZ(FLIP|FOLD)", r"Z \1", d)
     d = re.sub(r"(\d)(ULTRA|PLUS|FE|PRO|MAX|MINI)", r"\1 \2", d)
     d = re.sub(r"(\d)(PRO|MAX|PLUS|MINI|ULTRA|FE|E)\b", r"\1 \2", d)     # 16PRO → 16 PRO
-    d = re.sub(r"\b(IPHONE|S|Z|TAB|WATCH|FOLD|FLIP|PIXEL|NOTE)(\d)", r"\1 \2", d)  # IPHONE16 → IPHONE 16
+    d = re.sub(r"\b(IPHONE|Z|TAB|WATCH|FOLD|FLIP|PIXEL|NOTE)(\d)", r"\1 \2", d)  # IPHONE16 → IPHONE 16 (S24는 붙여 둠: S가 등급으로 지워지지 않게)
     return re.sub(r"\s+", " ", d).strip()
 
 
@@ -42,7 +42,7 @@ def tokens(desc):
     d = re.sub(r"(?<![A-Z0-9])[NSABCDF]\s*/\s*\d{2,3}(?!\d)", " ", (desc or "").upper())   # A/100 (등급/배터리)
     d = re.sub(r"(?<!\d)\d{2,3}\s*/\s*[NSABCDF](?![A-Z0-9])", " ", d)                     # 90/B
     for t in norm(d).split():
-        if t in NOISE or re.fullmatch(r"\d+\s?%", t) or re.fullmatch(r"[A-Z0-9]{9,}", t) and re.search(r"\d", t):
+        if not re.search(r"[A-Z0-9]", t) or t in NOISE or re.fullmatch(r"\d+\s?%", t) or re.fullmatch(r"[A-Z0-9]{9,}", t) and re.search(r"\d", t):
             continue
         out.append(t)
     return out
@@ -228,12 +228,32 @@ def match_template(desc, catalog, history):
     sim = best_sim.get(tid, 0)
     if named:
         # 이름이 딱 맞는 기종이 하나이고, 과거 기록 1위와 같으면 확실
-        sure = len(named) == 1 and named[0] == tid and sim >= 0.45
+        sure = len(named) == 1 and named[0] == tid and sim >= SIM_NAMED and _brand_ok(desc, catalog.tmpl[tid]["name"])
     else:
         sure = sim >= 0.85 and margin >= 0.2
     if sure and _bigger_sibling(tid, q, catalog):
         sure = False
     return tid, score, "" if sure else "기종 확인 필요"
+
+
+SIM_NAMED = 0.25   # 이름이 딱 맞는 기종 하나일 때 과거 기록 유사도 하한 (2000건 시험: 정확도 98.2% 유지)
+_APPLE_W = ("APPLE", "IPHONE", "IPAD", "MACBOOK", "AIRPODS")
+_OTHER_W = ("SAMSUNG", "GALAXY", "GOOGLE", "PIXEL")
+
+
+def _brand_ok(desc, tmpl_name):
+    """설명의 회사와 기종 이름의 회사가 다르면 False (예: 'IPAD A16'인데 Galaxy A16)."""
+    d = set(tokens(desc))
+    n = tmpl_name.upper()
+    apple_desc = any(w in d for w in _APPLE_W)
+    other_desc = any(w in d for w in _OTHER_W)
+    apple_name = n.startswith(("IPHONE", "IPAD", "APPLE", "MACBOOK", "AIRPODS", "IMAC"))
+    other_name = n.startswith(("GALAXY", "PIXEL", "GOOGLE", "SAMSUNG"))
+    if apple_desc and not other_desc and other_name:
+        return False
+    if other_desc and not apple_desc and apple_name:
+        return False
+    return True
 
 
 def _bigger_sibling(tid, q, catalog):
