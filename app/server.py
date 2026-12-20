@@ -539,8 +539,8 @@ def view_home(q):
       <col style="width:120px"><col style="width:190px"><col style="width:170px"></colgroup>
       <thead><tr><th class="c"></th><th class="l">품목</th><th>사용량</th><th>현재고</th><th>발주수량</th><th class="l">공급업체</th><th class="l">상태</th></tr></thead>
       <tbody>{table}</tbody></table>
-    <div class="row" style="margin-top:14px"><button class="lg">📝 선택 항목 Odoo 발주(RFQ) 생성</button>
-      <small>매장 × 공급업체별로 견적요청 초안이 만들어지고, 각 매장 창고로 입고되도록 설정됩니다.
+    <div class="row" style="margin-top:14px"><button class="lg">{'📦 선택 항목 발주 + 바로 입고' if store.load_settings().get('auto_receive') else '📝 선택 항목 Odoo 발주(RFQ) 생성'}</button>
+      <small>{'매장 × 공급업체별로 발주를 만들어 바로 확정하고, 주문 수량 그대로 각 매장 창고에 입고까지 처리합니다 (설정에서 끌 수 있음).' if store.load_settings().get('auto_receive') else '매장 × 공급업체별로 견적요청 초안이 만들어지고, 각 매장 창고로 입고되도록 설정됩니다.'}
       접힌 매장도 체크된 품목은 함께 발주됩니다 (매장 제목의 '선택됨' 개수 확인).</small></div></form></div>
     <script>
     const RUN={run['id']}, CSRF="{CSRF}";
@@ -1096,8 +1096,10 @@ def view_settings(q):
       <div class="row"><span>실행 시각</span><input type="number" min="0" max="23" name="schedule_hour" value="{s['schedule_hour']}" style="width:70px"> 시
         <small>매장마다 '마지막 발주 다음 날 ~ 어제' 사용분을 조회합니다.</small></div>
       <label><input type="checkbox" name="schedule_create_po" {'checked' if s.get('schedule_create_po') else ''}> 자동 조회 시 RFQ(견적요청 초안)까지 생성</label>
-      <label><input type="checkbox" name="auto_confirm" {'checked' if s.get('auto_confirm') else ''}> 발주서 자동 확정
-        <span class="hint">(권장하지 않음 — 끄면 RFQ 초안까지만 만들고 담당자가 확정)</span></label>
+      <label><input type="checkbox" name="auto_receive" {'checked' if s.get('auto_receive') else ''}> 발주하면 바로 확정하고 입고까지
+        <span class="hint">(주문 수량 그대로 각 매장 창고에 입고 처리. 끄면 아래 설정대로)</span></label>
+      <label><input type="checkbox" name="auto_confirm" {'checked' if s.get('auto_confirm') else ''}> 발주서 자동 확정 (입고는 안 함)
+        <span class="hint">(끄면 RFQ 초안까지만 만들고 담당자가 확정)</span></label>
       <p class="hint">자동 실행은 이 앱이 켜져 있는 동안만 동작합니다.</p>
     </div>
     <div class="card" id="pawnit"><h2>5. 포닛 입고</h2>
@@ -1248,7 +1250,7 @@ def save_settings_from(form):
         s["schedule_hour"] = min(max(int(form["schedule_hour"][0]), 0), 23)
     except (KeyError, ValueError, IndexError):
         pass
-    for f in ("schedule_enabled", "schedule_create_po", "auto_confirm", "pawnit_auto", "pawnit_receipt", "pawnit_os_notify"):
+    for f in ("schedule_enabled", "schedule_create_po", "auto_confirm", "auto_receive", "pawnit_auto", "pawnit_receipt", "pawnit_os_notify"):
         s[f] = f in form
     try:
         s["pawnit_hour"] = min(max(int(form["pawnit_hour"][0]), 0), 23)
@@ -1336,13 +1338,15 @@ def handle_post(path, form, start):
             return redirect(start, f"/usage?run={run}", msg="선택한 품목이 없습니다.", err=1)
         try:
             s = store.load_settings()
-            res, skipped = engine.create_orders(ids, overrides, auto_confirm=s.get("auto_confirm"))
-            msg = "Odoo에 RFQ를 만들었습니다: " + ", ".join(f"{n} ({sh} · {v})" for n, _, v, sh in res)
+            recv = bool(s.get("auto_receive"))
+            res, skipped = engine.create_orders(ids, overrides, auto_confirm=s.get("auto_confirm"), receive=recv)
+            head = "Odoo에 발주하고 입고까지 했습니다: " if recv else "Odoo에 RFQ를 만들었습니다: "
+            msg = head + ", ".join(f"{n} ({sh} · {v}{' · ' + r if r else ''})" for n, _, v, sh, r in res)
             if not res:
-                msg = "만든 RFQ가 없습니다."
+                msg = "만든 발주가 없습니다."
             if skipped:
-                msg += f" / 중복이라 건너뜀 {len(skipped)}건"
-            return redirect(start, f"/usage?run={run}", msg=msg, err=0 if res else 1)
+                msg += " / 확인 필요: " + " · ".join(skipped[:5]) + (f" 외 {len(skipped) - 5}건" if len(skipped) > 5 else "")
+            return redirect(start, f"/usage?run={run}", msg=msg, err=0 if res and not skipped else 1)
         except Exception as e:
             return redirect(start, f"/usage?run={run}", msg=f"발주 생성 실패: {e}", err=1)
     if path == "/vendors/save":

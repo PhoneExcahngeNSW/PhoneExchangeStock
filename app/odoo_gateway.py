@@ -211,5 +211,36 @@ class OdooGateway:
     def confirm_po(self, po_id):
         self.call("purchase.order", "button_confirm", ids=[po_id])
 
+    def receive_po(self, po_id):
+        """확정된 발주의 입고(Receipt)를 주문 수량 그대로 바로 완료. 반환: (완료된 입고 이름들, 문제 메시지들)"""
+        po = self.call("purchase.order", "read", ids=[po_id], fields=["picking_ids"])[0]
+        pickings = self.search_read("stock.picking", [("id", "in", po["picking_ids"]), ("state", "not in", ["done", "cancel"])],
+                                    ["name", "state", "move_ids"])
+        done, problems = [], []
+        for pk in pickings:
+            try:
+                if pk["state"] == "draft":
+                    self.call("stock.picking", "action_confirm", ids=[pk["id"]])
+                moves = self.search_read("stock.move", [("id", "in", pk["move_ids"]), ("state", "not in", ["done", "cancel"])],
+                                         ["product_id", "product_uom_qty", "has_tracking"])
+                tracked = [m["product_id"][1] for m in moves if m.get("has_tracking") not in (False, None, "none")]
+                if tracked:
+                    problems.append(f"{pk['name']}: 일련번호·로트가 필요한 품목이 있어 입고는 Odoo에서 직접 ({', '.join(tracked[:3])})")
+                    continue
+                for m in moves:
+                    self.call("stock.move", "write", ids=[m["id"]], vals={"quantity": m["product_uom_qty"], "picked": True})
+                ctx = {"skip_backorder": True, "picking_ids_not_to_backorder": [pk["id"]], "skip_sms": True}
+                self.call("stock.picking", "button_validate", ids=[pk["id"]], context=ctx)
+                st = self.call("stock.picking", "read", ids=[pk["id"]], fields=["state"])[0]["state"]
+                if st == "done":
+                    done.append(pk["name"])
+                else:
+                    problems.append(f"{pk['name']}: 입고 확인이 끝나지 않음 (상태 {st}) — Odoo에서 확인")
+            except OdooError as e:
+                problems.append(f"{pk['name']}: 입고 실패 — {str(e)[:200]}")
+        if not pickings:
+            problems.append("입고 문서가 없음 (발주 확정 상태 확인)")
+        return done, problems
+
     def po_url(self, po_id):
         return f"{self.base}/web#model=purchase.order&id={po_id}&view_type=form"

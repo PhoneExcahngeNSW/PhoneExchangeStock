@@ -173,5 +173,9 @@ class DemoGateway:
     def confirm_po(self, po_id):
         self.pos[po_id]["state"] = "purchase"
 
+    def receive_po(self, po_id):
+        self.pos[po_id]["state"] = "received"
+        return [f"WH/IN/{po_id:05d} (데모)"], []
+
     def po_url(self, po_id):
         return ""

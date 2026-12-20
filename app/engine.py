@@ -334,8 +334,9 @@ def undo_oos(oos_id):
     return rows[0] if rows else None
 
 
-def create_orders(line_ids, qty_overrides, auto_confirm=False):
-    """선택한 라인을 (매장, 공급업체)별 새 RFQ로 만든다. 반환: ([(po_name, url, vendor, shop)], [건너뛴 사유])"""
+def create_orders(line_ids, qty_overrides, auto_confirm=False, receive=False):
+    """선택한 라인을 (매장, 공급업체)별 새 RFQ로 만든다. receive=True면 바로 확정하고 입고까지.
+    반환: ([(po_name, url, vendor, shop, 입고 결과)], [건너뛴 사유·문제])"""
     settings = store.load_settings()
     gw = make_gateway(settings)
     groups, skipped = defaultdict(list), []
@@ -362,12 +363,20 @@ def create_orders(line_ids, qty_overrides, auto_confirm=False):
             vendor_id, first["picking_type_id"], origin, payload,
             note=f"자동주문 앱: {first['shop_name']} {first['date_from']}~{first['date_to']} "
                  f"사용분 {len(payload)}개 품목")
-        if auto_confirm:
+        recv = ""
+        if auto_confirm or receive:
             gw.confirm_po(po_id)
+        if receive:
+            try:
+                done, problems = gw.receive_po(po_id)
+            except OdooError as e:
+                done, problems = [], [f"입고 실패 — {str(e)[:200]}"]
+            recv = "입고 완료 " + ", ".join(done) if done and not problems else ""
+            skipped.extend(f"{po_name} {first['shop_name']}: {p}" for p in problems)
         url = gw.po_url(po_id)
         for l, qty in items:
             store.mark_ordered(l["id"], qty, po_id, po_name, url)
-        results.append((po_name, url, first["vendor_name"], first["shop_name"]))
+        results.append((po_name, url, first["vendor_name"], first["shop_name"], recv))
     return results, skipped
 
 
@@ -387,4 +396,4 @@ def scheduled_run(settings):
         if settings.get("schedule_create_po"):
             ids = [l["id"] for l in store.get_lines(run_id) if l["state"] == "draft"]
             if ids:
-                create_orders(ids, {}, auto_confirm=settings.get("auto_confirm"))
+                create_orders(ids, {}, auto_confirm=settings.get("auto_confirm"), receive=settings.get("auto_receive"))

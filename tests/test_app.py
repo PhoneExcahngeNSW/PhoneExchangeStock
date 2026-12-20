@@ -448,3 +448,20 @@ class ModelTokenTests(unittest.TestCase):
         self.assertNotIn("%", pm.tokens("APPLE IPHONE 17 256GB LAVENDER A/ 97% TESTED"))
         self.assertFalse(pm._brand_ok("APPLE IPAD A16 128GB PINK", "Galaxy A16"))
         self.assertTrue(pm._brand_ok("APPLE IPHONE 17 256GB", "iPhone 17"))
+
+
+
+class ReceiveTests(unittest.TestCase):
+    def setUp(self):
+        fresh()
+
+    def test_order_and_receive_demo(self):
+        self.assertTrue(store.DEFAULT_SETTINGS["auto_receive"])
+        gw = DemoGateway.instance()
+        run_id = engine.run_lookup(TODAY - timedelta(days=14), YDAY)
+        drafts = [l for l in store.get_lines(run_id) if l["state"] == "draft"]
+        res, skipped = engine.create_orders([l["id"] for l in drafts[:2]], {}, receive=True)
+        self.assertTrue(res)
+        self.assertFalse(skipped)
+        self.assertTrue(all(r[4].startswith("입고 완료") for r in res))
+        self.assertTrue(all(p["state"] == "received" for p in gw.pos.values()))

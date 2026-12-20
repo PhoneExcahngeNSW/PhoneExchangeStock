@@ -63,6 +63,7 @@ DEFAULT_SETTINGS = {
     "schedule_hour": 6,
     "schedule_create_po": False,
     "auto_confirm": False,
+    "auto_receive": True,      # 1.5.6 사장님 요청: 발주 만들면 바로 확정 + 입고
     "update_repo": "",              # GitHub 저장소 (owner/name). 비면 빌드할 때 들어간 값
     "update_token": "",             # 비공개 저장소일 때만: 읽기 전용 GitHub 토큰
     "update_auto_check": True,
