@@ -59,7 +59,10 @@ def view_ads(q):
       <div class="gen">{MV._select('count', {str(i): f'{i}개' for i in range(1, A.MAX_BATCH + 1)}, str(max(1, min(A.MAX_BATCH, len(M.list_accounts())))))}</div><button>광고 생성</button></form></div>"""
     mine = "".join(f"""<tr><td class="l">{MV._pill('s-ok', '오늘') + ' ' if a['day'] == today else ''}<a href="/market/ad?id={a['id']}"><b>{S.esc(a['title'])}</b></a></td><td>{A._money(a['price']) if a['price'] else "—"}</td>
       <td>{len(a['photos'])}</td><td class="l">{S.esc(a['account'] or '—')}</td><td class="l">{_state(a)}</td></tr>""" for a in ads)
-    mine = f"""<div class="card mk"><h2>내 광고</h2><table><thead><tr><th class="l">제목</th><th>가격</th><th>사진</th><th class="l">계정</th>
+    drafts = sum(not a["posted_at"] for a in ads)
+    redo = f"""<form method="post" action="/market/ads/rewrite" onsubmit="return confirm('아직 안 올린 광고 {drafts}개의 제목과 내용을 새로 씁니다. 직접 고친 글도 바뀝니다. 가격, 사진, 계정은 그대로입니다.')">
+      {_csrf()}<button class="sec sm">안 올린 광고 글 모두 새로 쓰기</button></form>""" if drafts else ""
+    mine = f"""<div class="card mk"><h2>내 광고</h2>{redo}<table><thead><tr><th class="l">제목</th><th>가격</th><th>사진</th><th class="l">계정</th>
       <th class="l">상태</th></tr></thead><tbody>{mine}</tbody></table></div>""" if ads else ""
     body = f"""{MV.CSS}{CSS}<p><a href="/market">← 계정 목록</a></p>{make}{mine}{devs}
     <div class="card mk"><h2>{A.SHOP} 재고 많은 순 <small>{S.esc(snap['at'] + ' 기준') if snap['at'] else ''}</small></h2>
@@ -99,6 +102,7 @@ def view_ad(q):
     done = (f"""<p>{S.esc(a['posted_at'])}에 올린 것으로 표시했습니다. {_state(a)}</p>
       <form method="post" action="/market/ad/unpost">{hid}<button class="sec sm">올림 표시 취소</button></form>""" if a["posted_at"] else
             f"""<form method="post" action="/market/ad/post">{hid}<button>올렸음으로 표시</button></form>""")
+    redo = "" if a["posted_at"] else f"""<form method="post" action="/market/ad/rewrite" onsubmit="return confirm('제목과 내용을 다른 글로 바꿉니다. 직접 고친 글도 바뀝니다.')">{hid}<button class="sec sm">다른 글로 새로 쓰기</button></form>"""
     body = f"""{MV.CSS}{CSS}<p><a href="/market/ads">← 광고 목록</a></p>
     <div class="card"><h2>1. 사진 {len(a['photos'])}장</h2>
       <p>파는 물건을 매장에서 직접 찍은 사진을 넣으세요. 다른 광고에 쓴 사진과 같거나 거의 같으면 막습니다. 촬영 위치 정보는 지우고 저장합니다.
@@ -111,7 +115,7 @@ def view_ad(q):
       <label>가격 (AUD)</label><input type="number" min="0" step="any" name="price" value="{price}">
       <label>내용</label><textarea class="big" name="body">{S.esc(a['body'])}</textarea>
       <label>태그 (쉼표로 구분)</label><input type="text" name="tags" value="{S.esc(a['tags'])}">
-      <label>올릴 계정</label>{MV._select('account', accs, str(a['account_id'] or ''))}</div><p><button>저장하고 다시 확인</button></p></form></div>
+      <label>올릴 계정</label>{MV._select('account', accs, str(a['account_id'] or ''))}</div><p><button>저장하고 다시 확인</button></p></form>{redo}</div>
     <div class="card"><h2>3. 직접 올리기</h2><div class="mk"><div class="acts">{copy('제목', a['title'])}{copy('가격', price)}{copy('내용', a['body'])}
       <button type="button" class="sec sm" onclick="savePics()">사진 모두 저장</button>{opener}</div></div>
       <h3 class="tgh">태그 {len(tags)}개</h3>
@@ -197,6 +201,9 @@ def handle_post(path, form, start):
             if not made:
                 raise ValueError("새로 광고할 물건이 없습니다. 매장에서 사진을 찍어 Odoo 기기에 올려 주세요.")
             return S.redirect(start, f"/market/ad?id={made[0]}" if len(made) == 1 else back, msg=f"광고 초안 {len(made)}개를 만들었습니다.")
+        if path == "/market/ads/rewrite":
+            done, bad = A.rewrite_all()
+            return S.redirect(start, back, msg=f"광고 {done}개의 글을 새로 썼습니다." + (f" {bad}개는 재고에 없어 그대로 두었습니다." if bad else ""))
         if path == "/market/ad/tags":
             if g("ask"):
                 typer.ask_permission()
@@ -226,6 +233,9 @@ def handle_post(path, form, start):
         if path == "/market/ad/unphoto" and g("photo").isdigit():
             A.remove_photo(int(g("photo")))
             return S.redirect(start, back, msg="사진을 뺐습니다.")
+        if path == "/market/ad/rewrite":
+            A.rewrite(ad)
+            return S.redirect(start, back, msg="다른 글로 새로 썼습니다.")
         if path == "/market/ad/save":
             acc = int(g("account")) if g("account").isdigit() else None
             A.save_ad(ad, g("title"), g("body").replace("\r\n", "\n"), float(g("price") or 0), acc, g("tags"))

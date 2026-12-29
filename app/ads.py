@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import sys
 import urllib.request
 from datetime import datetime
 
-from . import engine, market, netssl, store
+from . import ad_text, engine, market, netssl, store
 
 netssl.setup()
 
@@ -22,13 +23,13 @@ SITE = "https://soh.phonexchange.com.au"
 SHOP, SHOP_ID = "Strathfield", 25
 GRADES = {"N": "Brand New", "S": "Premium", "A": "Like New", "B": "Excellent", "C": "Good", "D": "Fair"}   # 웹사이트 표기
 FB_COND = {"N": "New", "S": "Used - Like New", "A": "Used - Like New", "B": "Used - Good", "C": "Used - Good", "D": "Used - Fair"}
-FOOTER = "Sold by Phone Exchange, Strathfield NSW. Pickup available from our store."
+FOOTER = ad_text.FOOTER
 SAME_PHOTO = 34         # 256칸 중 이만큼까지 달라도 같은 사진으로 본다 (매장 사진 167장: 다른 사진은 42 이상, 줄인 사진은 34 이하)
 MAX_TAGS = 20
 MAX_BATCH = 10
 MIX_FROM = 4            # 한 번에 이만큼 이상 만들면 하나는 폰이 아닌 제품으로
 KINDS = [("맥북", re.compile("MacBook", re.I)), ("태블릿", re.compile("iPad|Galaxy Tab", re.I)), ("워치", re.compile("Watch", re.I))]
-NO_PRICE = "Price: $?"  # Odoo에 가격이 없는 물건. 가격을 저장하면 바뀐다
+NO_PRICE = "$?"  # Odoo에 가격이 없는 물건. 가격을 저장하면 바뀐다
 MAX_PHOTO = 8 * 1024 * 1024
 
 
@@ -193,45 +194,26 @@ def _money(p):
 
 
 # 광고마다 글이 똑같지 않게 돌려 쓰는 문구. 모두 사실만 적는다.
-_INTRO = ["", "Available now at our {shop} store.", "In stock and ready to pick up in {shop}.", "Now for sale at our {shop} shop."]
-_ASK = ["Please check the photos and message us with any questions about the condition.",
-        "Have a look at the photos, and feel free to ask if you would like to know more.",
-        "Happy to answer questions or send more photos. Just message us here.",
-        "Send us a message if you would like more details before you visit."]
-_MORE = ["Other options in store:", "We also have:", "Also in stock:"]
-
-
-def write_ad(group, footer=FOOTER, item=None, style=0):
-    """물건 하나를 파는 글 (item이 없으면 가장 싼 재고). 제목·가격·상태가 모두 그 물건과 맞는다."""
+def write_ad(group, footer=FOOTER, item=None, style=0, before=()):
+    """물건 하나를 파는 글 (item이 없으면 가장 싼 재고). 제목·가격·상태가 모두 그 물건과 맞는다.
+    before(최근 글들)가 있으면 여러 벌을 써 보고 그 글들과 가장 덜 겹치는 것을 고른다."""
     v = item or group["items"][0]
-    real = bool(v.get("photos"))    # 이 기기의 실물 사진이 있다
-    name = " ".join(x for x in (_brand(v.get("model") or group["model"]), v["storage"]) if x)
-    grade = f"Grade {v['grade']} ({GRADES[v['grade']]})"
-    title = f"{name} {v['color']}".strip() + (f", {grade}" if style % 2 else f" - {GRADES[v['grade']]} Condition")
+    model = v.get("model") or group["model"]
     others = {}
     for x in (group or {"items": []})["items"]:
         if x["id"] != v["id"] and x["price"]:
             others.setdefault((x["price"], x["storage"], x["grade"]), []).append(x["color"])
-    facts = [f"Price: {_money(v['price'])}" if v["price"] else NO_PRICE, f"Condition: {grade}"]
-    if v["color"]:
-        facts.insert(1, f"{'Details' if v.get('lot') else 'Colour'}: {v['color']}")
-    if style // 2 % 2:
-        facts.append(facts.pop(0))
-    body, intro = [name], _INTRO[style % len(_INTRO)].format(shop=SHOP)
-    if intro:
-        body.append(intro)
-    body += ["", *facts, ""]
-    if real:
-        body.append("The photos show the actual device you will get.")
-    body.append(_ASK[style // len(_INTRO) % len(_ASK)])
-    if others:
-        body += ["", _MORE[style % len(_MORE)]]
-        for (price, storage, g), colors in list(sorted(others.items()))[:8]:
-            colors = ", ".join(dict.fromkeys(c for c in colors if c))
-            body.append(f"- {storage} Grade {g} ({GRADES[g]}) {_money(price)}".replace("  ", " ") + (f": {colors}" if colors else ""))
-    if footer.strip():
-        body += ["", footer.strip()]
-    return {"title": title, "body": "\n".join(body), "price": v["price"], "variant": v["id"], "grade": v["grade"]}
+    others = [(st, g, GRADES[g], _money(p), ", ".join(dict.fromkeys(c for c in cs if c))) for (p, st, g), cs in sorted(others.items())]
+    best = None
+    for n in range(80 if before else 1):
+        title, body = ad_text.compose(
+            random.Random(style * 1000 + n), " ".join(x for x in (_brand(model), v["storage"]) if x), model, SHOP,
+            _money(v["price"]) if v["price"] else NO_PRICE, (v["grade"], GRADES[v["grade"]]), v["color"], not kind_of(model), v["storage"],
+            others, bool(v.get("photos")), footer)
+        score = max((ad_text.overlap(body, b) for b in before), default=0)
+        if best is None or score < best[0]:
+            best = score, title, body
+    return {"title": best[1], "body": best[2], "price": v["price"], "variant": v["id"], "grade": v["grade"]}
 
 
 def make_tags(model, storage="", color="", grade=""):
@@ -311,10 +293,41 @@ def _db():
     return c
 
 
+def _recent(c, but=0):
+    return [r[0] for r in c.execute("SELECT body FROM fb_ads WHERE id<>? ORDER BY id DESC LIMIT 30", (but,))]
+
+
+def rewrite(ad_id):
+    """아직 안 올린 초안의 제목과 내용을 다른 글로 바꾼다. 물건, 가격, 계정, 사진, 태그는 그대로."""
+    a, snap = get_ad(ad_id), snapshot()
+    if not a or a["posted_at"]:
+        raise ValueError("이미 올린 광고의 글은 바꾸지 않습니다.")
+    g = next((g for g in snap["models"] if g["model"] == a["model"]), None)
+    pool = [d for d in snap["devices"] + snap["others"] if d["lot"] == a["lot"]] if a["lot"] else [i for i in (g or {"items": []})["items"] if i["id"] == a["variant"]]
+    if not pool:
+        raise ValueError("지금 재고에 없는 물건입니다. 재고를 새로 불러오거나 이 광고를 지우세요.")
+    item = {**pool[0], "model": a["model"], "price": a["price"] or pool[0]["price"], "photos": pool[0].get("photos") if a["lot"] else []}
+    with store._lock, _db() as c:
+        new = write_ad(g, footer(), item, random.randrange(10 ** 6), _recent(c, a["id"]) + [a["body"]])
+        c.execute("UPDATE fb_ads SET title=?, body=?, price=? WHERE id=?", (new["title"], new["body"], new["price"], a["id"]))
+
+
+def rewrite_all():
+    done = bad = 0
+    for a in list_ads():
+        if not a["posted_at"]:
+            try:
+                rewrite(a["id"])
+                done += 1
+            except ValueError:
+                bad += 1
+    return done, bad
+
+
 def _insert(model, group, item=None, day="", account=None):
     with store._lock, _db() as c:
         style = c.execute("SELECT COALESCE(MAX(id), 0) FROM fb_ads").fetchone()[0]
-        a = write_ad(group, footer(), item, style)
+        a = write_ad(group, footer(), item, style, _recent(c))
         dev = item if item and item.get("lot") else {}
         v = item or group["items"][0]
         return c.execute("INSERT INTO fb_ads(model, variant, grade, price, title, body, created_at, lot, tail, day, todo, tags, account_id) "
@@ -416,7 +429,8 @@ def get_ad(ad_id):
 
 def save_ad(ad_id, title, body, price, account_id, tags=""):
     if price > 0:
-        body = body.replace(NO_PRICE, f"Price: {_money(price)}")
+        body = body.replace(NO_PRICE, _money(price))
+        title = title.replace(NO_PRICE, _money(price))
     with store._lock, _db() as c:
         c.execute("UPDATE fb_ads SET title=?, body=?, price=?, account_id=?, tags=? WHERE id=?",
                   (title, body, price, account_id, ", ".join(clean_tags(tags)), ad_id))
@@ -427,8 +441,6 @@ def mark_posted(ad_id, on=True):
     if on:
         if a["price"] <= 1:
             raise ValueError("가격이 없습니다. 실제 판매가를 넣고 저장하세요.")
-        if not a["photos"]:
-            raise ValueError("사진이 없습니다. 이 물건을 찍은 사진을 먼저 넣으세요.")
         if not a["account"]:
             raise ValueError("어느 계정에 올렸는지 고르고 저장하세요.")
         same = [x for x in list_ads() if x["id"] != a["id"] and x["posted_at"] and x["variant"] == a["variant"]]

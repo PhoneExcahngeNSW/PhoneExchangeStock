@@ -504,13 +504,40 @@ class AdsTests(unittest.TestCase):
 
     def test_ad_text(self):
         a = self.A.write_ad(self.A.snapshot()["models"][0])
-        self.assertEqual(a["title"], "Apple iPhone 13 Mini 128GB Starlight - Fair Condition")
-        self.assertIn("Grade D (Fair)", a["body"])
-        self.assertIn("- 128GB Grade C (Good) $449: Pink", a["body"])
-        self.assertEqual(self.A.check_ad(a["title"], a["body"], a["price"], "D"), [])
+        g = self.A.snapshot()["models"][0]
+        for style in range(400):                                  # 어떤 글이 나와도 물건·가격·등급이 맞고 규정 확인을 통과
+            a = self.A.write_ad(g, style=style)
+            for word in ("Apple iPhone 13 Mini 128GB", "Starlight", "Fair"):
+                self.assertIn(word, a["title"])
+                self.assertIn(word, a["body"])
+            self.assertIn("$419", a["body"])
+            self.assertIn("Strathfield", a["body"])
+            self.assertNotRegex(a["title"] + a["body"], r"[{}]|None|\(\)|  |\n\n\n")
+            self.assertEqual(self.A.check_ad(a["title"], a["body"], a["price"], "D"), [])
+        self.assertTrue(self.A.write_ad(g, "My footer")["body"].endswith("My footer"))
         for bad in ("see www.example.com", "call 0412 345 678", "100% guaranteed", "replica"):
             self.assertTrue(self.A.check_ad("t", bad, 5), bad)
         self.assertTrue(self.A.check_ad("t", "ok", 1))
+
+    def test_bodies_differ(self):
+        from app.ad_text import overlap
+        A = self.A
+        ids = [A.create_ad("iPhone 13 Mini") for _ in range(10)]       # 가장 불리한 경우: 같은 물건
+        bodies = [A.get_ad(i)["body"] for i in ids]
+        worst = max(overlap(a, b) for i, a in enumerate(bodies) for b in bodies[:i])
+        self.assertLess(worst, 0.75)
+        A.save_ad(ids[0], "t", "내가 쓴 글", 400, None, "x")
+        A.rewrite(ids[0])
+        ad = A.get_ad(ids[0])
+        self.assertIn("$400", ad["body"])                              # 직접 넣은 가격과 태그는 그대로
+        self.assertEqual((ad["price"], ad["tags"]), (400, "x"))
+        with A._db() as c:
+            c.execute("UPDATE fb_ads SET posted_at='x' WHERE id=?", (ids[1],))
+        old = A.get_ad(ids[1])["body"]
+        self.assertEqual(A.rewrite_all(), (9, 0))
+        self.assertEqual(A.get_ad(ids[1])["body"], old)
+        with self.assertRaises(ValueError):
+            A.rewrite(ids[1])
 
     class Odoo:
         """기기 셋: 하나는 예약됨, 하나는 F등급."""
@@ -582,7 +609,11 @@ class AdsTests(unittest.TestCase):
             A.mark_posted(mac["id"])
         A.save_ad(mac["id"], mac["title"], mac["body"], 899, accs[3])
         mac = A.get_ad(mac["id"])
-        self.assertIn("Price: $899", mac["body"])
+        self.assertIn("$899", mac["body"])
+        self.assertEqual(mac["photos"], [])                         # 사진이 없어도 올렸다고 표시할 수 있다
+        A.mark_posted(mac["id"])
+        self.assertTrue(A.get_ad(mac["id"])["posted_at"])
+        self.assertNotIn(A.NO_PRICE, mac["title"] + mac["body"])
         self.assertEqual((mac["stock"], mac["now"]), (1, 899))
 
     def test_tags(self):
