@@ -93,6 +93,7 @@ def view_ad(q):
         typer.HOT.disarm(a["id"])
     else:
         typer.HOT.arm(a["id"], tags)
+    save_btn = f'<p><button type="button" onclick="savePics()">⬇ 사진 {len(a["photos"])}장 모두 저장</button></p>'
     price = f"{a['price']:g}"
     which = f" 이 기기의 IMEI/시리얼 끝 4자리는 <b>{S.esc(a['tail'])}</b>입니다." if a["lot"] else ""
     done = (f"""<p>{S.esc(a['posted_at'])}에 올린 것으로 표시했습니다. {_state(a)}</p>
@@ -103,7 +104,7 @@ def view_ad(q):
       <p>파는 물건을 매장에서 직접 찍은 사진을 넣으세요. 다른 광고에 쓴 사진과 같거나 거의 같으면 막습니다. 촬영 위치 정보는 지우고 저장합니다.
 </p>
       <p class="warnlist" style="padding:0"><b>사진을 눌러 크게 보고, IMEI 라벨이나 고객 정보가 보이면 빼세요.</b> 바코드가 보이는 사진은 자동으로 빼지만 놓칠 수 있습니다.</p><p id="odoo" class="hint"></p>
-      <div class="ph">{pics}</div>{'' if a['posted_at'] else '<input type="file" id="pics" accept="image/*" multiple onchange="addPics(this)">'}</div>
+      <div class="ph">{pics}</div>{save_btn if a['photos'] else ''}{'' if a['posted_at'] else '<input type="file" id="pics" accept="image/*" multiple onchange="addPics(this)">'}</div>
     <div class="card"><h2>2. 제목 · 내용 · 가격</h2>{warn}
       <form method="post" action="/market/ad/save">{hid}<div class="mform">
       <label>제목</label><input type="text" name="title" value="{S.esc(a['title'])}">
@@ -112,7 +113,7 @@ def view_ad(q):
       <label>태그 (쉼표로 구분)</label><input type="text" name="tags" value="{S.esc(a['tags'])}">
       <label>올릴 계정</label>{MV._select('account', accs, str(a['account_id'] or ''))}</div><p><button>저장하고 다시 확인</button></p></form></div>
     <div class="card"><h2>3. 직접 올리기</h2><div class="mk"><div class="acts">{copy('제목', a['title'])}{copy('가격', price)}{copy('내용', a['body'])}
-      <button type="button" class="sec sm" onclick="folder()">사진 폴더 열기</button>{opener}</div></div>
+      <button type="button" class="sec sm" onclick="savePics()">사진 모두 저장</button>{opener}</div></div>
       <h3 class="tgh">태그 {len(tags)}개</h3>
       <div class="acts" style="display:flex;gap:6px;flex-wrap:wrap">{''.join(f'<span class="tag s-draft tg">{S.esc(t)}</span>' for t in tags)}</div>
       <p>Facebook <b>태그 칸을 클릭</b>한 다음 <b>{typer.HOTKEY}</b>를 누르고 손을 떼세요. 단어마다 Enter까지 넣습니다.</p>
@@ -135,8 +136,8 @@ def view_ad(q):
         h.textContent=j.error||(!j.allowed?'아직 단축키를 쓸 수 없습니다. 아래 버튼을 누르고 손쉬운 사용에서 PartsReorder를 켜세요.':
           j.ad!=={a['id']}?'지금은 다른 광고의 태그가 준비되어 있습니다. 이 화면을 새로고침하세요.':j.note||'단축키 준비됨');}}catch(e){{h.textContent='앱과 연결이 끊겼습니다.';}}}}
     {'' if a['posted_at'] else 'tagState();setInterval(()=>tagState(),2500);'}
-    async function folder(){{if(!confirm('사진을 모두 크게 열어 보셨나요?\\nIMEI, 바코드 라벨, 고객 정보가 보이는 사진은 먼저 빼세요.'))return;const r=await fetch('/market/ad/folder',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id:{a['id']}}})}});
-      const j=await r.json(); if(j.error)toast(j.error,1);}}
+    async function savePics(){{const r=await fetch('/market/ad/folder',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id:{a['id']}}})}});
+      const j=await r.json(); if(j.error)alert(j.error);else toast('사진 '+j.n+'장을 다운로드 폴더에 저장했습니다. IMEI 라벨이 없는지 확인하세요.');}}
     function look(img){{const c=document.createElement('canvas');c.width=17;c.height=16;const x=c.getContext('2d',{{willReadFrequently:true}});
       x.imageSmoothingQuality='high';x.drawImage(img,0,0,17,16);const d=x.getImageData(0,0,17,16).data;let h='';
       for(let y=0;y<16;y++)for(let k=0;k<16;k+=4){{let n=0;for(let i=0;i<4;i++){{const p=(y*17+k+i)*4,g=o=>d[o]*3+d[o+1]*6+d[o+2];n=n*2+(g(p)>g(p+4)?1:0);}}h+=n.toString(16);}}
@@ -219,8 +220,9 @@ def handle_post(path, form, start):
                     A.todo_done(ad, int(g("src")))
             return MV._json(start, {"ok": True})
         if path == "/market/ad/folder":
-            A.open_folder(ad)
-            return MV._json(start, {"ok": True})
+            path, n = A.save_photos(ad)
+            A.open_folder(path)
+            return MV._json(start, {"ok": True, "n": n})
         if path == "/market/ad/unphoto" and g("photo").isdigit():
             A.remove_photo(int(g("photo")))
             return S.redirect(start, back, msg="사진을 뺐습니다.")

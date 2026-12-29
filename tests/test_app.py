@@ -475,6 +475,22 @@ class AdsTests(unittest.TestCase):
         # 품절인 D등급 929가 아니라 재고가 있는 S등급 1089
         self.assertEqual(got, [("iPhone 13 Mini", 4, 419, "D"), ("Galaxy S26", 1, 1089, "S")])
 
+    def test_save_photos(self):
+        from unittest import mock
+        A, home = self.A, tempfile.mkdtemp()
+        ad = A.create_ad("iPhone 13 Mini")
+        with mock.patch.object(A, "downloads_dir", lambda: home):
+            with self.assertRaises(ValueError):
+                A.save_photos(ad)
+            A.add_photo(ad, self.photo(1), "0" * 64)
+            second = A.add_photo(ad, self.photo(2), "f" * 64)
+            path, n = A.save_photos(ad)
+            self.assertEqual((n, sorted(os.listdir(path))), (2, ["photo-1.jpg", "photo-2.jpg"]))
+            open(os.path.join(path, "mine.jpg"), "w").close()
+            A.remove_photo(second)                              # 뺀 사진은 저장 폴더에서도 사라지고, 다른 파일은 그대로
+            A.save_photos(ad)
+            self.assertEqual(sorted(os.listdir(path)), ["mine.jpg", "photo-1.jpg"])
+
     def test_phone_without_price(self):
         A = self.A
         cat = A.parse_catalog(self.html())
@@ -693,6 +709,30 @@ Clicks on listing
         got = [(x["title"], x["price"], x["clicks"]) for x in self.M.parse_listings(self.PASTE)]
         self.assertEqual(got, [("iPhone 15 Pro 128GB", "AU$899", 1204), ("Galaxy S24 256GB", "$650", 1), ("iPad Air", "$400", 2500)])
         self.assertEqual(self.M.parse_listings("hello\n$5"), [])
+
+    def test_login_code(self):
+        from app import totp
+        M, key = self.M, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"               # RFC 6238의 공개 시험 키
+        self.assertEqual([totp.code(key, t)[0] for t in (59, 1111111109, 1234567890, 20000000000)], ["287082", "081804", "005924", "353130"])
+        self.assertEqual(totp.code(key, 59)[1], 1)
+        self.assertEqual(totp.clean_key("gezd gnbv gy3t qojq gezd gnbv gy3t qojq"), key)
+        self.assertEqual(totp.clean_key(f"otpauth://totp/Facebook:x?secret={key}&issuer=Facebook"), key)
+        for bad in ("123456", "1234 5678", "hello", "GEZDGNBVGY3TQOJ1"):
+            with self.assertRaises(ValueError):
+                totp.clean_key(bad)
+        a = M.save_account(None, "A", "", "pw", "", "", key)
+        self.assertRegex(M.login_code(a)[0], r"^\d{6}$")
+        M.save_account(a, "A2", "", "", "")                                 # 비워 두면 그대로
+        self.assertRegex(M.login_code(a)[0], r"^\d{6}$")
+        with open(os.path.join(store.DATA_DIR, "reorder_v2.db"), "rb") as f:
+            self.assertNotIn(key.encode(), f.read())
+        M.save_account(a, "A2", "", "", "", clear_key=True)
+        with self.assertRaises(ValueError):
+            M.login_code(a)
+        self.assertEqual(list(self.box.values()), ["pw"])
+        M.save_account(a, "A2", "", "", "", "", key)
+        M.delete_account(a)
+        self.assertEqual(self.box, {})
 
     def test_chrome_profile(self):
         from unittest import mock

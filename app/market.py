@@ -11,7 +11,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-from . import secretbox, store
+from . import secretbox, store, totp
 
 HEALTH = {"unknown": "미확인", "ok": "문제 없음", "warn": "경고·제한", "blocked": "로그인 불가·정지"}
 ADS = {"unknown": "미확인", "yes": "가능", "no": "불가"}
@@ -42,8 +42,10 @@ def _db():
     );
     CREATE INDEX IF NOT EXISTS fb_listings_chk ON fb_listings(check_id);
     """)
-    if "chrome" not in [r[1] for r in c.execute("PRAGMA table_info(fb_accounts)")]:
-        c.execute("ALTER TABLE fb_accounts ADD COLUMN chrome TEXT DEFAULT ''")      # 1.6.0에서 올라온 경우
+    have = [r[1] for r in c.execute("PRAGMA table_info(fb_accounts)")]
+    for col in ("chrome", "totp"):          # 예전 버전에서 올라온 경우
+        if col not in have:
+            c.execute(f"ALTER TABLE fb_accounts ADD COLUMN {col} TEXT DEFAULT ''")
     return c
 
 
@@ -117,8 +119,8 @@ def get_account(acc_id):
     return next((a for a in list_accounts() if a["id"] == int(acc_id)), None)
 
 
-def save_account(acc_id, name, email, password, memo, chrome=""):
-    """password가 비어 있으면 저장된 비밀번호를 그대로 둔다."""
+def save_account(acc_id, name, email, password, memo, chrome="", key="", clear_key=False):
+    """password와 key(2단계 인증 키)가 비어 있으면 저장된 것을 그대로 둔다."""
     if not name:
         raise ValueError("계정 이름을 입력하세요.")
     if chrome and chrome not in chrome_profiles():
@@ -126,16 +128,22 @@ def save_account(acc_id, name, email, password, memo, chrome=""):
     old = get_account(acc_id) if acc_id else None
     if acc_id and not old:
         raise ValueError("계정을 찾을 수 없습니다.")
-    ref = old["secret"] if old else ""
+    key = totp.clean_key(key) if key.strip() else ""
+    ref, kref = (old["secret"], old["totp"]) if old else ("", "")
     if password:
         ref = secretbox.save(password, ref)
+    if key:
+        kref = secretbox.save(key, kref)
+    elif clear_key and kref:
+        secretbox.delete(kref)
+        kref = ""
     with store._lock, _db() as c:
         if old:
-            c.execute("UPDATE fb_accounts SET name=?, email=?, secret=?, memo=?, chrome=? WHERE id=?",
-                      (name, email, ref, memo, chrome, old["id"]))
+            c.execute("UPDATE fb_accounts SET name=?, email=?, secret=?, memo=?, chrome=?, totp=? WHERE id=?",
+                      (name, email, ref, memo, chrome, kref, old["id"]))
             return old["id"]
-        return c.execute("INSERT INTO fb_accounts(name, email, secret, memo, created_at, chrome) VALUES (?,?,?,?,?,?)",
-                         (name, email, ref, memo, _now(), chrome)).lastrowid
+        return c.execute("INSERT INTO fb_accounts(name, email, secret, memo, created_at, chrome, totp) VALUES (?,?,?,?,?,?,?)",
+                         (name, email, ref, memo, _now(), chrome, kref)).lastrowid
 
 
 def delete_account(acc_id):
@@ -143,11 +151,21 @@ def delete_account(acc_id):
     if not a:
         return
     secretbox.delete(a["secret"])
+    if a["totp"]:
+        secretbox.delete(a["totp"])
     with store._lock, _db() as c:
         c.execute("DELETE FROM fb_listings WHERE check_id IN (SELECT id FROM fb_checks WHERE account_id=?)", (a["id"],))
         c.execute("DELETE FROM fb_checks WHERE account_id=?", (a["id"],))
         c.execute("DELETE FROM fb_accounts WHERE id=?", (a["id"],))
     shutil.rmtree(profile_dir(a["id"]), ignore_errors=True)
+
+
+def login_code(acc_id):
+    """지금 쓸 6자리 인증 코드와 남은 초. 키 자체는 화면으로 보내지 않는다."""
+    a = get_account(acc_id)
+    if not a or not a["totp"]:
+        raise ValueError("2단계 인증 키가 저장되어 있지 않습니다. 계정 정보에서 먼저 넣으세요.")
+    return totp.code(secretbox.load(a["totp"]))
 
 
 def password(acc_id):

@@ -25,6 +25,13 @@ async function showPw(b,id){{const s=b.closest('td,div').querySelector('.pw');
   const p=await pw(id); if(p===null)return; s.textContent=p;b.textContent='숨기기';b.dataset.on=1;
   setTimeout(()=>{{if(b.dataset.on)showPw(b,id)}},20000);}}
 async function copyPw(id){{const p=await pw(id); if(p===null)return; await navigator.clipboard.writeText(p); toast('비밀번호를 복사했습니다');}}
+async function loginCode(b,id){{if(b._t)return copyCode(b);
+  const tick=async()=>{{if(!b._n){{const r=await fetch('/market/code',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id}})}});const j=await r.json();
+      if(j.error){{clearInterval(b._t);b._t=0;toast(j.error,1);return false;}} b._c=j.code;b._n=j.left;}}
+    b.textContent=b._c.slice(0,3)+' '+b._c.slice(3)+' · '+b._n+'초';b._n--;return true;}};
+  b._n=0;if(!await tick())return;copyCode(b);b._t=setInterval(tick,1000);
+  setTimeout(()=>{{clearInterval(b._t);b._t=0;b.textContent='인증 코드';}},90000);}}
+async function copyCode(b){{try{{await navigator.clipboard.writeText(b._c);toast('인증 코드를 복사했습니다. Code 칸에 붙여넣으세요');}}catch(e){{toast('화면의 코드를 직접 입력하세요',1);}}}}
 async function copyTx(b){{await navigator.clipboard.writeText(b.dataset.t); toast('복사했습니다');}}
 async function openFb(id,k){{const r=await fetch('/market/open',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id,k}})}});
   const j=await r.json(); toast(j.error||'이 계정의 크롬 창을 열었습니다',!!j.error);}}
@@ -48,6 +55,12 @@ def _pw_cell(a):
             f'<button type="button" class="sec sm" onclick="copyPw({a["id"]})">복사</button>')
 
 
+def _code_cell(a):
+    if not a["totp"]:
+        return ""
+    return f'<button type="button" class="sec sm" onclick="loginCode(this,{a["id"]})">인증 코드</button>'
+
+
 def _open_buttons(a, keys):
     return "".join(f'<button type="button" class="sec sm" onclick="openFb({a["id"]},\'{k}\')">{M.LINKS[k][0]} ↗</button>' for k in keys)
 
@@ -64,7 +77,7 @@ def view_list(q):
                 if a["email"] else "<small>없음</small>")
         clicks = f'<b>{a["clicks"]:,}</b> {_delta(a["delta"])}' if a["clicks"] is not None else "—"
         rows += f"""<tr><td class="l"><a href="/market/account?id={a['id']}"><b>{S.esc(a['name'])}</b></a></td>
-          <td class="l">{mail}</td><td class="l">{_pw_cell(a)}</td><td>{clicks}</td>
+          <td class="l">{mail}</td><td class="l">{_pw_cell(a)} {_code_cell(a)}</td><td>{clicks}</td>
           <td class="l">{_pill(AC[a['ads']], M.ADS[a['ads']])}</td>
           <td class="l iss">{_pill(HC[a['health']], M.HEALTH[a['health']])}<br><small>{S.esc(a['issue'])}</small></td>
           <td class="l"><small>{S.esc(a['checked_at'] or '점검 전')}</small></td>
@@ -78,15 +91,17 @@ def view_list(q):
 
 
 def _account_form(a):
-    v = a or {"id": "", "name": "", "email": "", "memo": "", "secret": "", "chrome": ""}
+    v = a or {"id": "", "name": "", "email": "", "memo": "", "secret": "", "chrome": "", "totp": ""}
     ph = "저장됨 — 바꿀 때만 입력" if v["secret"] else ""
     return f"""<form method="post" action="/market/save" autocomplete="off">{S.csrf_field()}<input type="hidden" name="id" value="{v['id']}">
       <div class="mform"><label>계정 이름</label><input type="text" name="name" required value="{S.esc(v['name'])}" placeholder="예: Strathfield 계정">
       <label>이메일(아이디)</label><input type="text" name="email" value="{S.esc(v['email'])}" autocomplete="off">
       <label>비밀번호</label><input type="password" name="password" autocomplete="new-password" placeholder="{ph}">
+      <label>2단계 인증 키</label><div><input type="password" name="key" autocomplete="off" placeholder="{'저장됨 — 바꿀 때만 입력' if v['totp'] else '인증 앱 설정 때 나오는 긴 키 (6자리 코드 아님)'}">
+        {'<label style="font-weight:400"><input type="checkbox" name="clear_key" value="1" style="width:auto"> 저장된 키 지우기</label>' if v['totp'] else ''}</div>
       <label>크롬 프로필</label>{_select('chrome', {"": "앱 전용 창 (처음 한 번 로그인)", **M.chrome_profiles()}, v['chrome'])}
       <label>메모</label><input type="text" name="memo" value="{S.esc(v['memo'])}"></div>
-      <p class="hint">비밀번호는 앱 파일이 아니라 이 컴퓨터의 암호 저장소(Mac 키체인 / Windows 암호화)에 보관합니다.</p>
+      <p class="hint">비밀번호와 인증 키는 앱 파일이 아니라 이 컴퓨터의 암호 저장소(Mac 키체인 / Windows 암호화)에 보관합니다.</p>
       <p class="hint">Facebook에 이미 로그인해 둔 크롬 프로필을 고르면 로그인 없이 바로 열립니다.</p>
       <button>{'저장' if a else '계정 추가'}</button></form>"""
 
@@ -114,7 +129,7 @@ def view_account(q):
     <div class="card mk" id="check"><h2>{S.esc(a['name'])} 점검</h2>
       <p>1. 이 계정의 크롬 창을 엽니다. 로그인해 둔 크롬 프로필을 아래 계정 정보에서 연결하면 바로 열립니다.</p>
       <div class="acts">{_open_buttons(a, M.LINKS)}</div>
-      <div style="margin:10px 0">비밀번호: {_pw_cell(a)}</div>
+      <div style="margin:10px 0">비밀번호: {_pw_cell(a)} {_code_cell(a)}</div>
       <p>2. 본 내용을 기록합니다.</p>
       <form method="post" action="/market/check">{S.csrf_field()}<input type="hidden" name="id" value="{a['id']}">
       <div class="mform"><label>문제</label>{_select('health', M.HEALTH, a['health'])}
@@ -144,13 +159,17 @@ def handle_post(path, form, start):
     try:
         if path == "/market/secret":
             return _json(start, {"password": M.password(acc)})
+        if path == "/market/code":
+            code, left = M.login_code(acc or 0)
+            return _json(start, {"code": code, "left": left})
         if path == "/market/open":
             if not M.get_account(acc or 0) or g("k") not in M.LINKS:
                 return _json(start, {"error": "계정을 찾을 수 없습니다."})
             M.open_browser(acc, g("k"))
             return _json(start, {"ok": True})
         if path == "/market/save":
-            new = M.save_account(acc, g("name"), g("email"), form.get("password", [""])[0], g("memo"), g("chrome"))
+            new = M.save_account(acc, g("name"), g("email"), form.get("password", [""])[0], g("memo"), g("chrome"),
+                                 form.get("key", [""])[0], bool(g("clear_key")))
             return S.redirect(start, f"/market/account?id={new}", msg="저장했습니다.")
         if path == "/market/delete" and acc:
             M.delete_account(acc)
@@ -163,7 +182,7 @@ def handle_post(path, form, start):
             M.add_check(acc, g("health"), g("ads"), g("issue"), int(g("clicks")) if g("clicks").isdigit() else None, items)
             return S.redirect(start, back, msg="점검을 저장했습니다." + (f" 판매글 {len(items)}개의 클릭수를 읽었습니다." if items else ""))
     except (secretbox.SecretError, ValueError, OSError) as e:
-        if path in ("/market/secret", "/market/open"):
+        if path in ("/market/secret", "/market/open", "/market/code"):
             return _json(start, {"error": str(e)})
         return S.redirect(start, back, msg=f"실패: {e}", err=1)
     return None

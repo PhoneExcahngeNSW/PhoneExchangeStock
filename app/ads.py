@@ -537,9 +537,33 @@ def photo_bytes(photo_id):
         return f.read()
 
 
-def open_folder(ad_id):
-    path = photo_dir(ad_id)
-    os.makedirs(path, exist_ok=True)
+def downloads_dir():
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
+def save_photos(ad_id):
+    """광고 사진을 모두 다운로드 폴더의 광고별 폴더에 저장한다. → (폴더, 장수)"""
+    a = get_ad(ad_id)
+    data = [d for d in (photo_bytes(p["id"]) for p in a["photos"]) if d]
+    if not data:
+        raise ValueError("저장할 사진이 없습니다.")
+    name = re.sub(r"[^\w .()+-]", "", a["model"]).strip(" .")
+    path = os.path.join(downloads_dir(), "PhoneExchange 광고", f"{a['id']} {name}")
+    try:
+        os.makedirs(path, exist_ok=True)
+        for old in os.listdir(path):        # 광고에서 뺀 사진(IMEI 라벨 등)이 남아 있지 않게
+            if re.fullmatch(r"photo-\d+\.jpg", old):
+                os.remove(os.path.join(path, old))
+        for i, d in enumerate(data, 1):
+            with open(os.path.join(path, f"photo-{i}.jpg"), "wb") as f:
+                f.write(d)
+    except PermissionError:
+        raise ValueError("다운로드 폴더에 저장할 권한이 없습니다. Mac이면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더에서 "
+                         "PartsReorder의 다운로드 폴더를 켜세요.")
+    return path, len(data)
+
+
+def open_folder(path):
     if sys.platform == "win32":
         os.startfile(path)      # noqa
     else:
