@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python -m pip install "pyinstaller>=6,<7" tzdata certifi
-      - run: python -m unittest tests.test_app.SecretBoxTests -v
+      - run: python -m unittest tests.test_app.SecretBoxTests tests.test_app.AdsTests -v
       - run: python packaging/build.py
       - uses: actions/upload-artifact@v4
         with:

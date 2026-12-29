@@ -27,7 +27,7 @@ async function showPw(b,id){{const s=b.closest('td,div').querySelector('.pw');
 async function copyPw(id){{const p=await pw(id); if(p===null)return; await navigator.clipboard.writeText(p); toast('비밀번호를 복사했습니다');}}
 async function copyTx(b){{await navigator.clipboard.writeText(b.dataset.t); toast('복사했습니다');}}
 async function openFb(id,k){{const r=await fetch('/market/open',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id,k}})}});
-  const j=await r.json(); toast(j.error||'이 계정 전용 창을 열었습니다',!!j.error);}}
+  const j=await r.json(); toast(j.error||'이 계정의 크롬 창을 열었습니다',!!j.error);}}
 </script>"""
 
 
@@ -68,30 +68,32 @@ def view_list(q):
           <td class="l">{_pill(AC[a['ads']], M.ADS[a['ads']])}</td>
           <td class="l iss">{_pill(HC[a['health']], M.HEALTH[a['health']])}<br><small>{S.esc(a['issue'])}</small></td>
           <td class="l"><small>{S.esc(a['checked_at'] or '점검 전')}</small></td>
-          <td class="l"><div class="acts">{_open_buttons(a, ['selling'])}<a class="btn sm" href="/market/account?id={a['id']}#check">점검</a></div></td></tr>"""
+          <td class="l"><div class="acts">{_open_buttons(a, ['selling', 'create'])}<a class="btn sm" href="/market/account?id={a['id']}#check">점검</a></div></td></tr>"""
     table = (f"""<div class="card mk"><div style="overflow-x:auto"><table><thead><tr><th class="l">계정</th><th class="l">이메일</th>
       <th class="l">비밀번호</th><th>클릭</th><th class="l">유료 광고</th><th class="l">문제</th><th class="l">마지막 점검</th><th></th></tr></thead>
       <tbody>{rows}</tbody></table></div></div>""" if accs else
              '<div class="card">등록한 계정이 없습니다. 아래에서 첫 계정을 추가하세요.</div>')
     form = f"""<div class="card"><h2>계정 추가</h2>{_account_form(None)}</div>"""
-    return S.page("마켓플레이스", f'{CSS}<div class="kpis">{kp}</div>{table}{form}{_script()}', "market", q.get("msg"), q.get("err") == "1")
+    return S.page("마켓플레이스", f'{CSS}<div class="kpis">{kp}</div><p><a class="btn" href="/market/ads">📝 재고로 광고 만들기</a></p>{table}{form}{_script()}', "market", q.get("msg"), q.get("err") == "1")
 
 
 def _account_form(a):
-    v = a or {"id": "", "name": "", "email": "", "memo": "", "secret": ""}
+    v = a or {"id": "", "name": "", "email": "", "memo": "", "secret": "", "chrome": ""}
     ph = "저장됨 — 바꿀 때만 입력" if v["secret"] else ""
     return f"""<form method="post" action="/market/save" autocomplete="off">{S.csrf_field()}<input type="hidden" name="id" value="{v['id']}">
       <div class="mform"><label>계정 이름</label><input type="text" name="name" required value="{S.esc(v['name'])}" placeholder="예: Strathfield 계정">
       <label>이메일(아이디)</label><input type="text" name="email" value="{S.esc(v['email'])}" autocomplete="off">
       <label>비밀번호</label><input type="password" name="password" autocomplete="new-password" placeholder="{ph}">
+      <label>크롬 프로필</label>{_select('chrome', {"": "앱 전용 창 (처음 한 번 로그인)", **M.chrome_profiles()}, v['chrome'])}
       <label>메모</label><input type="text" name="memo" value="{S.esc(v['memo'])}"></div>
       <p class="hint">비밀번호는 앱 파일이 아니라 이 컴퓨터의 암호 저장소(Mac 키체인 / Windows 암호화)에 보관합니다.</p>
+      <p class="hint">Facebook에 이미 로그인해 둔 크롬 프로필을 고르면 로그인 없이 바로 열립니다.</p>
       <button>{'저장' if a else '계정 추가'}</button></form>"""
 
 
 def _select(name, opts, cur):
     return f'<select name="{name}">' + "".join(
-        f'<option value="{k}"{" selected" if k == cur else ""}>{t}</option>' for k, t in opts.items()) + "</select>"
+        f'<option value="{S.esc(k)}"{" selected" if k == cur else ""}>{S.esc(t)}</option>' for k, t in opts.items()) + "</select>"
 
 
 def view_account(q):
@@ -110,7 +112,7 @@ def view_account(q):
       <th>클릭</th><th class="l">내용</th></tr></thead><tbody>{hist}</tbody></table></div>""" if hist else "")
     body = f"""{CSS}<p><a href="/market">← 계정 목록</a></p>
     <div class="card mk" id="check"><h2>{S.esc(a['name'])} 점검</h2>
-      <p>1. 이 계정 전용 창을 엽니다. 처음 한 번만 직접 로그인하면 다음부터 유지됩니다.</p>
+      <p>1. 이 계정의 크롬 창을 엽니다. 로그인해 둔 크롬 프로필을 아래 계정 정보에서 연결하면 바로 열립니다.</p>
       <div class="acts">{_open_buttons(a, M.LINKS)}</div>
       <div style="margin:10px 0">비밀번호: {_pw_cell(a)}</div>
       <p>2. 본 내용을 기록합니다.</p>
@@ -148,7 +150,7 @@ def handle_post(path, form, start):
             M.open_browser(acc, g("k"))
             return _json(start, {"ok": True})
         if path == "/market/save":
-            new = M.save_account(acc, g("name"), g("email"), form.get("password", [""])[0], g("memo"))
+            new = M.save_account(acc, g("name"), g("email"), form.get("password", [""])[0], g("memo"), g("chrome"))
             return S.redirect(start, f"/market/account?id={new}", msg="저장했습니다.")
         if path == "/market/delete" and acc:
             M.delete_account(acc)

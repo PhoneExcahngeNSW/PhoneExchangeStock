@@ -437,6 +437,218 @@ class TestPawnitMatch(unittest.TestCase):
         self.assertEqual(store.staff_missing_stats()["JC"]["missing"], 1)
 
 
+class AdsTests(unittest.TestCase):
+    @staticmethod
+    def html():
+        def v(i, size, color, grade, price):
+            return {"id": i, "pricelistFixedPrice": price, "attributes": [
+                {"attribute": "storage", "displayValue": size}, {"attribute": "color", "displayValue": color},
+                {"attribute": "condition", "displayValue": grade}]}
+        data = {"iPhone 13 Mini": [v(1, "128GB", "Starlight", "D", 419), v(2, "128GB", "Pink", "C", 449), v(3, "128GB", "Pink", "F", 0)],
+                "Galaxy S26": [v(4, "256GB", "Black", "D", 929), v(5, "256GB", "White", "S", 1089), v(6, "256GB", "Black", "F", 0)]}
+        data["iPhone 13 Mini"][1]["attributes"][0] = "$6:props:data:iPhone 13 Mini:0:attributes:0"     # 앞의 값을 가리키는 것
+        text = '6:["$","$L10",null,{"data":' + json.dumps(data) + "}]"
+        return ('<script>self.__next_f.push([1,"x SellingProductsContainer "])</script><script>self.__next_f.push([1,'
+                + json.dumps(text) + "])</script>")
+
+    def setUp(self):
+        from unittest import mock
+        from app import ads
+        fresh()
+        self.A = ads
+        pages = {"/sell/5/25": self.html(), "/api/stock/25": json.dumps({"availableMap": {"1": 1, "2": 3, "3": 2, "5": 1, "6": 1, "99": 4}})}
+        p = mock.patch.object(ads, "_get", pages.__getitem__)
+        p.start()
+        self.addCleanup(p.stop)
+        ads.refresh()
+
+    def photo(self, n):
+        import base64
+        return base64.b64encode(b"\xff\xd8\xff" + bytes([n]) * 50).decode()
+
+    def test_stock_order_and_price(self):
+        got = [(g["model"], g["qty"], g["items"][0]["price"], g["items"][0]["grade"]) for g in self.A.snapshot()["models"]]
+        # 품절인 D등급 929가 아니라 재고가 있는 S등급 1089
+        self.assertEqual(got, [("iPhone 13 Mini", 4, 419, "D"), ("Galaxy S26", 1, 1089, "S")])
+
+    def test_phone_without_price(self):
+        A = self.A
+        cat = A.parse_catalog(self.html())
+        cat["2"]["price"] = 0
+        g = A.group_stock(cat, {"1": 1, "2": 9, "3": 1})[0]
+        self.assertEqual((g["qty"], [i["price"] for i in g["items"]]), (10, [419, 0]))     # 수량에는 넣고, 가격 있는 것을 먼저
+        self.assertNotIn("$0", A.write_ad(g)["body"])
+        g = A.group_stock(cat, {"2": 9})[0]
+        self.assertIn(A.NO_PRICE, A.write_ad(g)["body"])
+        self.assertEqual(A.price_text(0), "직접 입력")
+
+    def test_ad_text(self):
+        a = self.A.write_ad(self.A.snapshot()["models"][0])
+        self.assertEqual(a["title"], "Apple iPhone 13 Mini 128GB Starlight - Fair Condition")
+        self.assertIn("Grade D (Fair)", a["body"])
+        self.assertIn("- 128GB Grade C (Good) $449: Pink", a["body"])
+        self.assertEqual(self.A.check_ad(a["title"], a["body"], a["price"], "D"), [])
+        for bad in ("see www.example.com", "call 0412 345 678", "100% guaranteed", "replica"):
+            self.assertTrue(self.A.check_ad("t", bad, 5), bad)
+        self.assertTrue(self.A.check_ad("t", "ok", 1))
+
+    class Odoo:
+        """기기 셋: 하나는 예약됨, 하나는 F등급."""
+        def search_read(self, model, domain, fields, order=None, limit=None):
+            if model == "stock.quant":
+                return [{"product_id": [i, n], "lot_id": [lot, f"35000000{lot}"], "reserved_quantity": r} for i, n, lot, r in (
+                    (1, "[A] iPhone 13 Mini (128GB, Starlight, D)", 1001, 0), (7, "[B] Apple Watch Ultra 3 (Black, B)", 1002, 0),
+                    (2, "[C] iPhone 13 Mini (128GB, Pink, C)", 1003, 1), (3, "[D] iPhone 13 Mini (128GB, Pink, F)", 1004, 0))]
+            if model == "ir.attachment":
+                return [{"id": 50 + i, "res_id": 1001 + i // 2} for i in range(8)]
+            return [{"product_id": [i, ""], "fixed_price": p} for i, p in ((1, 419), (7, 1289), (2, 449), (3, 0))]
+
+    def test_generate(self):
+        A = self.A
+        A.refresh(self.Odoo())
+        self.assertEqual([d["lot"] for d in A.snapshot()["devices"]], [1001, 1002])
+        self.assertEqual(A.list_ads(), [])                        # 누르기 전에는 만들지 않는다
+        self.assertEqual([len(A.generate(1)), len(A.generate(5)), len(A.generate(1))], [1, 3, 0])
+        self.assertEqual(sum(a["model"] == "Apple Watch Ultra 3" for a in A.list_ads()), 1)
+        ads = list(reversed(A.list_ads()))
+        self.assertEqual([(a["model"], a["lot"]) for a in ads],
+                         [("iPhone 13 Mini", 1001), ("Galaxy S26", None), ("iPhone 13 Mini", None), ("Apple Watch Ultra 3", 1002)])
+        self.assertEqual((ads[0]["todo"], ads[0]["tail"], ads[1]["stock"], ads[1]["price"]), ([50, 51], "1001", 1, 1089))
+        self.assertNotIn("350000001001", ads[0]["title"] + ads[0]["body"])   # 광고에 IMEI를 적지 않는다
+        for a in ads:
+            self.assertEqual(A.check_ad(a["title"], a["body"], a["price"], a["grade"]), [])
+        A.todo_done(ads[0]["id"], 50)
+        self.assertEqual(A.get_ad(ads[0]["id"])["todo"], [51])
+
+    def test_most_stock_first_even_without_photos(self):
+        A = self.A
+        snap = A.snapshot()
+        snap["devices"] = [{"lot": 9, "tail": "0009", "id": "5", "model": "Galaxy S26", "storage": "256GB", "color": "White", "grade": "S",
+                            "price": 1089, "qty": 1, "photos": [1]}]
+        with open(A._snap(), "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        A.generate(2)
+        self.assertEqual([(a["model"], a["lot"]) for a in reversed(A.list_ads())], [("iPhone 13 Mini", None), ("Galaxy S26", 9)])
+        self.assertNotIn("actual device", A.get_ad(1)["body"])      # 사진이 없으면 실물 사진이라고 쓰지 않는다
+        self.assertIn("actual device", A.get_ad(2)["body"])
+
+    def test_one_in_batch_is_not_a_phone(self):
+        A = self.A
+        self.assertEqual(A.split_name("[X] Macbook Air (2025) 13.6-inch (M4: 8-core, 16GB, 512GB, Starlight, S)"),
+                         ("MacBook Air (2025) 13.6-inch", "512GB", "M4: 8-core 16GB RAM Starlight", "S"))
+        self.assertEqual(A.split_name("[X] Galaxy Watch7 (40mm, Green, LTE (eSIM), A)"), ("Galaxy Watch7", "", "40mm Green LTE (eSIM)", "A"))
+        snap = A.snapshot()
+
+        def dev(lot, model, price):
+            return {"lot": lot, "tail": str(lot), "id": str(lot), "model": model, "storage": "256GB", "color": "Silver", "grade": "B",
+                    "price": price, "qty": 1, "photos": []}
+        snap["models"] = [{"model": f"iPhone {n}", "qty": 30 - n, "skipped": 0, "items": [
+            {"id": str(n * 100 + k), "model": f"iPhone {n}", "storage": "", "color": "", "grade": "C", "price": 100, "qty": 1} for k in range(3)]}
+            for n in range(11, 17)]
+        snap["others"] = [dev(1, "Apple Watch Ultra 2", 969), dev(2, "iPad Air", 529), dev(3, "MacBook Neo", 0)]
+        snap["lots"] = [1, 2, 3]
+        with open(A._snap(), "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        accs = [A.market.save_account(None, f"계정{i}", "", "", "") for i in range(4)]
+        self.assertEqual([len(A.generate(4)), len(A.generate(4)), len(A.generate(2))], [4, 4, 2])
+        ads = list(reversed(A.list_ads()))
+        self.assertEqual([[a["model"] for a in ads[i:j] if A.kind_of(a["model"])] for i, j in ((0, 4), (4, 8), (8, 10))],
+                         [["MacBook Neo"], ["iPad Air"], []])
+        self.assertEqual([a["account_id"] for a in ads[:4]], accs)
+        mac = ads[3]
+        self.assertIn(A.NO_PRICE, mac["body"])
+        self.assertNotIn("actual device", mac["body"])
+        with self.assertRaises(ValueError):                        # 가격 없이는 올렸다고 표시할 수 없다
+            A.mark_posted(mac["id"])
+        A.save_ad(mac["id"], mac["title"], mac["body"], 899, accs[3])
+        mac = A.get_ad(mac["id"])
+        self.assertIn("Price: $899", mac["body"])
+        self.assertEqual((mac["stock"], mac["now"]), (1, 899))
+
+    def test_tags(self):
+        A = self.A
+        self.assertEqual(A.make_tags("iPhone 14 Pro", "128GB", "Space Black", "B"),
+                         ["iPhone 14 Pro", "iPhone 14 Pro 128GB", "iPhone", "Apple", "Mobile Phone", "Used Mobile Phone", "128GB", "Space Black",
+                          "Strathfield", "Sydney"])
+        self.assertNotIn("Mobile Phone", A.make_tags("Apple Watch Ultra 3", "", "Black", "B"))
+        self.assertEqual(A.clean_tags("a, #b,, A\nc"), ["a", "b", "c"])
+
+    def test_type_words(self):
+        from app import typer
+
+        class Fake:
+            def __init__(self, titles, ok=True):
+                self.titles, self.ok, self.log = titles, ok, []
+
+            def allowed(self):
+                return self.ok
+
+            def front_title(self):
+                return self.titles.pop(0) if len(self.titles) > 1 else self.titles[0]
+
+            def copy(self, t):
+                self.log.append(t)
+
+            def paste(self):
+                self.log.append("paste")
+
+            def enter(self):
+                self.log.append("enter")
+        go = lambda f: typer.type_words(["a", "b"], f, lambda s: None)  # noqa: E731
+        f = Fake(["Marketplace | Facebook"])
+        self.assertEqual((go(f), f.log), (2, ["a", "paste", "enter", "b", "paste", "enter"]))
+        # 단축키: 손을 뗀 뒤 한 번만 넣고, 시간이 지나면 끝난다
+        f = Fake(["Facebook"])
+        keys, now = [(False, True), (True, False), (True, False), (False, False), (False, True)], [0]
+        f.hotkey = lambda: keys.pop(0) if len(keys) > 1 else keys[0]
+
+        def tick(s):
+            now[0] += 600
+        h = typer.Hotkey(lambda: f, tick, lambda: now[0])
+        h.ad, h.words, h._until = 7, ["a"], typer.ARMED_FOR
+        h.run()
+        self.assertEqual((f.log, h.count), (["a", "paste", "enter"], 1))
+        for f, log in ((Fake(["Phone Exchange"]), []), (Fake(["Facebook"], ok=False), []),
+                       (Fake(["Facebook", "Facebook", "Facebook", "메모"]), ["a", "paste", "enter", "b"])):   # 창이 바뀌면 멈춤
+            with self.assertRaises(typer.TyperError):
+                go(f)
+            self.assertEqual(f.log, log)
+
+    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "Mac/Windows만")
+    def test_typer_reads_front_window(self):
+        from app import typer
+        s = typer._system()
+        self.assertIsInstance(s.front_title(), str)
+        self.assertEqual([type(x) for x in s.hotkey()], [bool, bool])
+        self.assertIsInstance(s.allowed(False) if sys.platform == "darwin" else s.allowed(), bool)
+
+    def test_wording_changes(self):
+        g = self.A.snapshot()["models"][0]
+        self.assertEqual(len({self.A.write_ad(g, style=i)["body"] for i in range(16)}), 16)
+
+    def test_photos_not_reused(self):
+        A = self.A
+        a, b = A.create_ad("iPhone 13 Mini"), A.create_ad("Galaxy S26")
+        A.add_photo(a, self.photo(1), "0" * 64)
+        with self.assertRaises(ValueError):                       # 거의 같은 사진
+            A.add_photo(b, self.photo(2), "0" * 62 + "ff")
+        A.add_photo(b, self.photo(3), "f" * 64)
+        with self.assertRaises(ValueError):                       # 계정을 안 골랐음
+            A.mark_posted(a)
+        acc = A.market.save_account(None, "x", "", "", "")
+        A.save_ad(a, "t", "b", 419, acc)
+        A.mark_posted(a)
+        dup = A.create_ad("iPhone 13 Mini")
+        A.add_photo(dup, self.photo(4), "0f" * 32)
+        A.save_ad(dup, "t", "b", 419, acc)
+        with self.assertRaises(ValueError):                       # 한 대뿐인 물건을 두 번
+            A.mark_posted(dup)
+        A.delete_ad(a)
+        with self.assertRaises(ValueError):                       # 지운 뒤에도 막음
+            A.add_photo(b, self.photo(1), "0" * 64)
+        self.assertFalse(os.path.exists(A.photo_dir(a)))
+
+
 class MarketTests(unittest.TestCase):
     PASTE = """Your listings
 iPhone 15 Pro 128GB
@@ -477,6 +689,31 @@ Clicks on listing
         got = [(x["title"], x["price"], x["clicks"]) for x in self.M.parse_listings(self.PASTE)]
         self.assertEqual(got, [("iPhone 15 Pro 128GB", "AU$899", 1204), ("Galaxy S24 256GB", "$650", 1), ("iPad Air", "$400", 2500)])
         self.assertEqual(self.M.parse_listings("hello\n$5"), [])
+
+    def test_chrome_profile(self):
+        from unittest import mock
+        M = self.M
+        home = tempfile.mkdtemp()
+        with open(os.path.join(home, "Local State"), "w", encoding="utf-8") as f:
+            json.dump({"profile": {"info_cache": {"Profile 2": {"name": "b", "user_name": "b@example.com"}, "Default": {"name": "A"}}}}, f)
+        exe = os.path.join(home, "Google Chrome")
+        open(exe, "w").close()
+        with mock.patch.object(M, "_chrome_data", lambda: home):
+            self.assertEqual(M.chrome_profiles(), {"Default": "A", "Profile 2": "b (b@example.com)"})
+            a = M.get_account(M.save_account(None, "x", "", "", "", "Profile 2"))
+            self.assertEqual(M.browser_args(a, "u", [exe]), [exe, "--profile-directory=Profile 2", "u"])
+            b = M.get_account(M.save_account(None, "y", "", "", ""))
+            self.assertIn("--user-data-dir=" + M.profile_dir(b["id"]), M.browser_args(b, "u", [exe]))
+            with self.assertRaises(ValueError):
+                M.save_account(None, "z", "", "", "", "Profile 9")
+
+    def test_old_database_upgrade(self):
+        with store._db() as c:
+            c.execute("CREATE TABLE fb_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, secret TEXT DEFAULT '', "
+                      "memo TEXT DEFAULT '', health TEXT DEFAULT 'unknown', ads TEXT DEFAULT 'unknown', issue TEXT DEFAULT '', "
+                      "checked_at TEXT, created_at TEXT)")
+            c.execute("INSERT INTO fb_accounts(name) VALUES ('old')")
+        self.assertEqual([(a["name"], a["chrome"]) for a in self.M.list_accounts()], [("old", "")])
 
     def test_account_flow(self):
         M = self.M

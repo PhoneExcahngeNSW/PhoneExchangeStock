@@ -351,8 +351,8 @@ def page(title, body, active="", flash=None, flash_err=False):
                f'<a class="btn sm" href="{esc(n["link"] or "/notifications")}">보기</a>'
                f'<a class="btn ghost sm" href="/notifications">모든 알림</a></div>')
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
-<title>{esc(title)} · Phone Exchange</title><link rel="icon" href="/icon.png"><style>{CSS}</style></head><body>
-<aside class="side"><a class="brand" href="/"><img src="/icon.png" alt=""><span>Phone Exchange<small>Stock · Pawnit</small></span></a>
+<title>{esc(title)} · Phone Exchange</title><link rel="icon" href="/icon.png?v={VERSION}"><style>{CSS}</style></head><body>
+<aside class="side"><a class="brand" href="/"><img src="/icon.png?v={VERSION}" alt=""><span>Phone Exchange<small>Stock · Pawnit</small></span></a>
 <nav>{nav}</nav><div class="sidefoot"><span class="ver">v{VERSION}</span>{quit_btn}</div></aside>
 <div class="shell"><div class="topbar"><h2>{esc(title)}</h2><div class="hright">{mode}</div></div>
 <main>{fl}{body}</main></div>
@@ -1446,8 +1446,12 @@ def app(environ, start):
                 if data:
                     start("200 OK", [("Content-Type", "image/png"), ("Cache-Control", "max-age=86400")])
                     return [data]
+            if path == "/market/photo":
+                return ads_views.photo(q, start)
+            if path == "/market/odoo-photo":
+                return ads_views.odoo_photo(q, start)
             view = {"/": view_dashboard, "/usage": view_home, "/runs": view_runs, "/settings": view_settings,
-                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path) or market_views.VIEWS.get(path)
+                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path) or market_views.VIEWS.get(path) or ads_views.VIEWS.get(path)
             if view:
                 start("200 OK", [("Content-Type", "text/html; charset=utf-8")])
                 return [view(q).encode("utf-8")]
@@ -1468,7 +1472,9 @@ def app(environ, start):
             if path in ("/update/check", "/update/install"):
                 return update_json(path, form, start)
             res = pawnit_views.handle_post(path, form, start) if path.startswith("/pawnit") else None
-            if path.startswith("/market"):
+            if path.startswith("/market/ad"):
+                res = ads_views.handle_post(path, form, start)
+            elif path.startswith("/market"):
                 res = market_views.handle_post(path, form, start)
             if res is None:
                 res = handle_post(path, form, start)
@@ -1547,5 +1553,6 @@ def serve(port=8765):
     desktop.main(["--no-browser"])
 
 
+from . import ads_views  # noqa: E402  (광고 초안 화면)
 from . import market_views  # noqa: E402  (마켓플레이스 화면)
 from . import pawnit_views  # noqa: E402  (포닛 화면: server의 page 등을 씀)

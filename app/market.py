@@ -3,6 +3,7 @@
 앱이 Facebook에 대신 로그인하거나 화면을 자동으로 긁지 않는다. 계정별 크롬 창을 열어 주고,
 사람이 본 화면의 글자를 붙여넣으면 클릭수를 읽어 기록한다.
 """
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,8 @@ HEALTH = {"unknown": "미확인", "ok": "문제 없음", "warn": "경고·제한
 ADS = {"unknown": "미확인", "yes": "가능", "no": "불가"}
 LINKS = {"selling": ("내 판매글", "https://www.facebook.com/marketplace/you/selling"),
          "quality": ("광고 가능 여부", "https://www.facebook.com/accountquality"),
-         "support": ("문제 알림함", "https://www.facebook.com/support")}
+         "support": ("문제 알림함", "https://www.facebook.com/support"),
+         "create": ("글쓰기", "https://www.facebook.com/marketplace/create/item")}
 
 
 def _now():
@@ -40,6 +42,8 @@ def _db():
     );
     CREATE INDEX IF NOT EXISTS fb_listings_chk ON fb_listings(check_id);
     """)
+    if "chrome" not in [r[1] for r in c.execute("PRAGMA table_info(fb_accounts)")]:
+        c.execute("ALTER TABLE fb_accounts ADD COLUMN chrome TEXT DEFAULT ''")      # 1.6.0에서 올라온 경우
     return c
 
 
@@ -113,10 +117,12 @@ def get_account(acc_id):
     return next((a for a in list_accounts() if a["id"] == int(acc_id)), None)
 
 
-def save_account(acc_id, name, email, password, memo):
+def save_account(acc_id, name, email, password, memo, chrome=""):
     """password가 비어 있으면 저장된 비밀번호를 그대로 둔다."""
     if not name:
         raise ValueError("계정 이름을 입력하세요.")
+    if chrome and chrome not in chrome_profiles():
+        raise ValueError("그 크롬 프로필을 찾을 수 없습니다. 다시 고르세요.")
     old = get_account(acc_id) if acc_id else None
     if acc_id and not old:
         raise ValueError("계정을 찾을 수 없습니다.")
@@ -125,10 +131,11 @@ def save_account(acc_id, name, email, password, memo):
         ref = secretbox.save(password, ref)
     with store._lock, _db() as c:
         if old:
-            c.execute("UPDATE fb_accounts SET name=?, email=?, secret=?, memo=? WHERE id=?", (name, email, ref, memo, old["id"]))
+            c.execute("UPDATE fb_accounts SET name=?, email=?, secret=?, memo=?, chrome=? WHERE id=?",
+                      (name, email, ref, memo, chrome, old["id"]))
             return old["id"]
-        return c.execute("INSERT INTO fb_accounts(name, email, secret, memo, created_at) VALUES (?,?,?,?,?)",
-                         (name, email, ref, memo, _now())).lastrowid
+        return c.execute("INSERT INTO fb_accounts(name, email, secret, memo, created_at, chrome) VALUES (?,?,?,?,?,?)",
+                         (name, email, ref, memo, _now(), chrome)).lastrowid
 
 
 def delete_account(acc_id):
@@ -191,23 +198,53 @@ def latest_listings(acc_id):
 
 
 # ----------------------------------------------------------------------
-# 계정별 크롬 창 (로그인이 서로 섞이지 않음)
+# 크롬 창 열기: 이미 로그인된 크롬 프로필, 없으면 계정별 전용 창
+
+def _chrome_data():
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/Google/Chrome")
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data")
+    return os.path.expanduser("~/.config/google-chrome")
+
+
+def chrome_profiles():
+    """이 컴퓨터 크롬의 프로필 {폴더: 이름 (구글 이메일)}. 이름만 읽고 쿠키나 비밀번호는 보지 않는다."""
+    try:
+        with open(os.path.join(_chrome_data(), "Local State"), encoding="utf-8") as f:
+            info = json.load(f)["profile"]["info_cache"]
+        rows = {k: v.get("name", k) + (f" ({v['user_name']})" if v.get("user_name") else "") for k, v in info.items()}
+    except (OSError, ValueError, KeyError, AttributeError):
+        return {}
+    return dict(sorted(rows.items(), key=lambda x: x[1].lower()))
+
 
 def profile_dir(acc_id):
     return os.path.join(store.DATA_DIR, "fb-profiles", str(int(acc_id)))
 
 
+def browser_args(account, url, candidates):
+    exes = [e for e in candidates if os.path.isfile(e)]
+    if account["chrome"]:
+        exe = next((e for e in exes if os.path.basename(e).lower() in ("google chrome", "chrome.exe", "google-chrome")), None)
+        if not exe:
+            raise ValueError("Google Chrome을 찾지 못했습니다.")
+        if account["chrome"] not in chrome_profiles():
+            raise ValueError("연결한 크롬 프로필이 없어졌습니다. 계정 정보에서 다시 고르세요.")
+        return [exe, f"--profile-directory={account['chrome']}", url]
+    if not exes:
+        raise ValueError("Chrome이나 Edge를 찾지 못했습니다. Chrome을 설치하세요.")
+    path = profile_dir(account["id"])
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return [exes[0], f"--user-data-dir={path}", "--no-first-run", "--no-default-browser-check", url]
+
+
 def open_browser(acc_id, key):
     from .desktop import _browser_candidates
-    url = LINKS[key][1]
-    exe = next((e for e in _browser_candidates() if os.path.isfile(e)), None)
-    if not exe:
-        raise ValueError("Chrome이나 Edge를 찾지 못했습니다. Chrome을 설치하세요.")
-    path = profile_dir(acc_id)
-    os.makedirs(path, mode=0o700, exist_ok=True)
+    args = browser_args(get_account(acc_id), LINKS[key][1], _browser_candidates())
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if sys.platform == "win32":
         kw["creationflags"] = 0x00000008 | 0x00000200
     else:
         kw["start_new_session"] = True
-    subprocess.Popen([exe, f"--user-data-dir={path}", "--no-first-run", "--no-default-browser-check", url], **kw)
+    subprocess.Popen(args, **kw)
