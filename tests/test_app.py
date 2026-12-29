@@ -437,6 +437,72 @@ class TestPawnitMatch(unittest.TestCase):
         self.assertEqual(store.staff_missing_stats()["JC"]["missing"], 1)
 
 
+class MarketTests(unittest.TestCase):
+    PASTE = """Your listings
+iPhone 15 Pro 128GB
+AU$899
+Active · Listed on 12/12
+1,204 clicks on listing
+Mark as sold
+Boost listing
+Share
+Galaxy S24 256GB
+$650
+Active
+1 click on listing
+Mark as sold
+iPad Air
+$400
+Clicks on listing
+2.5K
+"""
+
+    def setUp(self):
+        from unittest import mock
+        from app import market, secretbox
+        fresh()
+        self.M, box = market, {}
+
+        def save(v, ref=""):
+            ref = ref or f"t{len(box)}"
+            box[ref] = v
+            return ref
+        self.box = box
+        for name, fn in (("save", save), ("load", lambda r: box.get(r, "")), ("delete", lambda r: box.pop(r, None))):
+            p = mock.patch.object(secretbox, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_parse(self):
+        got = [(x["title"], x["price"], x["clicks"]) for x in self.M.parse_listings(self.PASTE)]
+        self.assertEqual(got, [("iPhone 15 Pro 128GB", "AU$899", 1204), ("Galaxy S24 256GB", "$650", 1), ("iPad Air", "$400", 2500)])
+        self.assertEqual(self.M.parse_listings("hello\n$5"), [])
+
+    def test_account_flow(self):
+        M = self.M
+        a = M.save_account(None, "A", "a@example.com", "pw-1", "")
+        with open(os.path.join(store.DATA_DIR, "reorder_v2.db"), "rb") as f:
+            self.assertNotIn(b"pw-1", f.read())
+        M.save_account(a, "A2", "a@example.com", "", "")          # 비워 두면 비밀번호 유지
+        self.assertEqual(M.password(a), "pw-1")
+        M.add_check(a, "ok", "yes", "", listings=M.parse_listings(self.PASTE))
+        M.add_check(a, "warn", "no", "제한", listings=M.parse_listings(self.PASTE.replace("1,204", "1,214")))
+        acc = M.get_account(a)
+        self.assertEqual((acc["health"], acc["ads"], acc["clicks"], acc["delta"]), ("warn", "no", 3715, 10))
+        self.assertEqual(M.latest_listings(a)[1][1]["delta"], 10)
+        M.delete_account(a)
+        self.assertEqual((M.list_accounts(), self.box), ([], {}))
+
+
+class SecretBoxTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows 암호화 시험")
+    def test_windows_roundtrip(self):
+        from app import secretbox
+        ref = secretbox.save('p"w 한글')
+        self.assertTrue(ref.startswith("win:"))
+        self.assertEqual(secretbox.load(ref), 'p"w 한글')
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -190,6 +190,7 @@ ICONS = {
                  '<rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>'),
     "home": _svg('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>'),
     "pawnit": _svg('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
+    "market": _svg('<path d="M4 10v10h16V10"/><path d="M3 10l2-6h14l2 6a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0z"/><path d="M10 20v-5h4v5"/>'),
     "prefs": _svg('<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>'),
     "oos": _svg('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
     "runs": _svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
@@ -200,6 +201,7 @@ ICONS = {
     "warn": _svg('<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>'),
 }
 NAV = [("dash", "/", "홈"), ("home", "/usage", "사용량·발주"), ("pawnit", "/pawnit", "포닛 입고"),
+       ("market", "/market", "마켓플레이스"),
        ("prefs", "/prefs", "품목 지정"), ("oos", "/oos", "품절 목록"), ("runs", "/runs", "조회·발주 이력"),
        ("notif", "/notifications", "알림"), ("settings", "/settings", "설정")]
 
@@ -1445,7 +1447,7 @@ def app(environ, start):
                     start("200 OK", [("Content-Type", "image/png"), ("Cache-Control", "max-age=86400")])
                     return [data]
             view = {"/": view_dashboard, "/usage": view_home, "/runs": view_runs, "/settings": view_settings,
-                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path)
+                    "/prefs": view_prefs, "/cart": view_cart, "/oos": view_oos}.get(path) or pawnit_views.VIEWS.get(path) or market_views.VIEWS.get(path)
             if view:
                 start("200 OK", [("Content-Type", "text/html; charset=utf-8")])
                 return [view(q).encode("utf-8")]
@@ -1466,6 +1468,8 @@ def app(environ, start):
             if path in ("/update/check", "/update/install"):
                 return update_json(path, form, start)
             res = pawnit_views.handle_post(path, form, start) if path.startswith("/pawnit") else None
+            if path.startswith("/market"):
+                res = market_views.handle_post(path, form, start)
             if res is None:
                 res = handle_post(path, form, start)
             if res is not None:
@@ -1543,4 +1547,5 @@ def serve(port=8765):
     desktop.main(["--no-browser"])
 
 
+from . import market_views  # noqa: E402  (마켓플레이스 화면)
 from . import pawnit_views  # noqa: E402  (포닛 화면: server의 page 등을 씀)

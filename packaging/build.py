@@ -31,7 +31,7 @@ HIDDEN = ["csv", "xml.etree.ElementTree", "xml.sax.saxutils", "zipfile", "hashli
           "zoneinfo", "sqlite3", "concurrent.futures", "queue", "logging.handlers", "plistlib",
           "mimetypes", "html.parser", "urllib.request", "urllib.parse", "wsgiref.simple_server",
           "socketserver", "secrets", "webbrowser", "subprocess", "glob", "fnmatch", "pathlib", "copy",
-          "pprint", "traceback", "struct", "io", "codecs", "locale", "platform", "getpass"]
+          "pprint", "traceback", "struct", "io", "codecs", "locale", "platform", "getpass", "ctypes", "ctypes.wintypes"]
 
 
 def version():
