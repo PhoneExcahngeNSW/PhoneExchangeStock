@@ -1,6 +1,7 @@
 """데모 데이터와 가짜 Odoo로 전체 흐름을 검사한다. 실행: python3 -m unittest discover -s tests"""
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -19,10 +20,13 @@ YDAY = TODAY - timedelta(days=1)
 
 def fresh():
     DemoGateway._inst = None
-    for f in ("reorder_v2.db",):
-        p = os.path.join(store.DATA_DIR, f)
-        if os.path.exists(p):
-            os.remove(p)
+    # 파일을 지우지 않고 비운다 (Windows는 열려 있는 파일을 지울 수 없다)
+    c = sqlite3.connect(os.path.join(store.DATA_DIR, "reorder_v2.db"))
+    names = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+    for n in names:
+        c.execute(f"DELETE FROM {n}" if n.startswith("sqlite_") else f"DROP TABLE {n}")
+    c.commit()
+    c.close()
     store.save_settings(dict(store.DEFAULT_SETTINGS))
 
 
