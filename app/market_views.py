@@ -2,6 +2,7 @@
 import json
 
 from . import market as M
+from . import phone
 from . import secretbox
 from . import server as S
 
@@ -81,28 +82,37 @@ def view_list(q):
           <td class="l">{_pill(AC[a['ads']], M.ADS[a['ads']])}</td>
           <td class="l iss">{_pill(HC[a['health']], M.HEALTH[a['health']])}<br><small>{S.esc(a['issue'])}</small></td>
           <td class="l"><small>{S.esc(a['checked_at'] or '점검 전')}</small></td>
-          <td class="l"><div class="acts">{_open_buttons(a, ['selling', 'create'])}<a class="btn sm" href="/market/account?id={a['id']}#check">점검</a></div></td></tr>"""
+          <td class="l"><div class="acts">{_open_buttons(a, ['inbox', 'selling', 'create'])}<a class="btn sm" href="/market/account?id={a['id']}#check">점검</a></div></td></tr>"""
     table = (f"""<div class="card mk"><div style="overflow-x:auto"><table><thead><tr><th class="l">계정</th><th class="l">이메일</th>
       <th class="l">비밀번호</th><th>클릭</th><th class="l">유료 광고</th><th class="l">문제</th><th class="l">마지막 점검</th><th></th></tr></thead>
       <tbody>{rows}</tbody></table></div></div>""" if accs else
              '<div class="card">등록한 계정이 없습니다. 아래에서 첫 계정을 추가하세요.</div>')
     form = f"""<div class="card"><h2>계정 추가</h2>{_account_form(None)}</div>"""
+    form = """<div class="card"><details><summary><b>Facebook 메시지 알림 켜기</b></summary>
+      <p><b>폰:</b> Messenger 앱에 판매 계정으로 로그인하고, 폰 설정 → 알림에서 Messenger와 Facebook을 켜세요. 계정이 여러 개면 Messenger의 계정 전환에 모두 추가하고 계정마다 알림을 확인하세요.</p>
+      <p><b>Mac·Windows:</b> 위 계정의 <b>메시지</b> 버튼으로 창을 열고, Facebook 설정 → 알림 → 브라우저에서 알림을 켠 뒤 Chrome이 물으면 허용을 누르세요. 컴퓨터 설정의 알림에서도 Chrome이 켜져 있어야 합니다.
+        그 계정의 Chrome이 켜져 있을 때만 알림이 옵니다.</p>
+      <p class="hint">이 앱은 메시지를 읽지 않습니다. 알림은 Facebook이 직접 보냅니다. 답장을 놓치지 않으려면 폰 알림을 기본으로 쓰세요.</p></details></div>""" + form
     return S.page("마켓플레이스", f'{CSS}<div class="kpis">{kp}</div><p><a class="btn" href="/market/ads">📝 재고로 광고 만들기</a></p>{table}{form}{_script()}', "market", q.get("msg"), q.get("err") == "1")
 
 
 def _account_form(a):
     v = a or {"id": "", "name": "", "email": "", "memo": "", "secret": "", "chrome": "", "totp": ""}
     ph = "저장됨 — 바꿀 때만 입력" if v["secret"] else ""
+    where, tip = "이 컴퓨터의 암호 저장소(Mac 키체인 / Windows 암호화)", "Facebook에 이미 로그인해 둔 크롬 프로필을 고르면 로그인 없이 바로 열립니다."
+    chrome = "<label>크롬 프로필</label>" + _select("chrome", {"": "앱 전용 창 (처음 한 번 로그인)", **M.chrome_profiles()}, v["chrome"])
+    if phone.ON:
+        where, tip, chrome = "이 폰의 암호 저장소", "Facebook 앱에 지금 로그인된 계정으로 열립니다. 올리기 전에 계정이 맞는지 확인하세요.", ""
     return f"""<form method="post" action="/market/save" autocomplete="off">{S.csrf_field()}<input type="hidden" name="id" value="{v['id']}">
       <div class="mform"><label>계정 이름</label><input type="text" name="name" required value="{S.esc(v['name'])}" placeholder="예: Strathfield 계정">
       <label>이메일(아이디)</label><input type="text" name="email" value="{S.esc(v['email'])}" autocomplete="off">
       <label>비밀번호</label><input type="password" name="password" autocomplete="new-password" placeholder="{ph}">
       <label>2단계 인증 키</label><div><input type="password" name="key" autocomplete="off" placeholder="{'저장됨 — 바꿀 때만 입력' if v['totp'] else '인증 앱 설정 때 나오는 긴 키 (6자리 코드 아님)'}">
         {'<label style="font-weight:400"><input type="checkbox" name="clear_key" value="1" style="width:auto"> 저장된 키 지우기</label>' if v['totp'] else ''}</div>
-      <label>크롬 프로필</label>{_select('chrome', {"": "앱 전용 창 (처음 한 번 로그인)", **M.chrome_profiles()}, v['chrome'])}
+      {chrome}
       <label>메모</label><input type="text" name="memo" value="{S.esc(v['memo'])}"></div>
-      <p class="hint">비밀번호와 인증 키는 앱 파일이 아니라 이 컴퓨터의 암호 저장소(Mac 키체인 / Windows 암호화)에 보관합니다.</p>
-      <p class="hint">Facebook에 이미 로그인해 둔 크롬 프로필을 고르면 로그인 없이 바로 열립니다.</p>
+      <p class="hint">비밀번호와 인증 키는 앱 파일이 아니라 {where}에 보관합니다.</p>
+      <p class="hint">{tip}</p>
       <button>{'저장' if a else '계정 추가'}</button></form>"""
 
 

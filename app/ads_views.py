@@ -5,6 +5,7 @@ import urllib.error
 from datetime import date
 
 from . import ads as A
+from . import phone
 from . import typer
 from .odoo_gateway import OdooError
 from . import market as M
@@ -14,7 +15,8 @@ from . import server as S
 CSS = """<style>.ph{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.ph figure{margin:0;width:120px}
 .ph img{width:120px;height:120px;object-fit:cover;border-radius:10px;border:1px solid var(--line,#e5e7ef)}
 .warnlist{margin:8px 0;padding-left:20px;color:#b42318}.okline{color:#067647;font-weight:600}
-.mform textarea.big{min-height:300px}.mk td.l{white-space:normal}.gen select{width:90px!important;min-width:0!important}#allow[hidden]{display:none!important}.tgh{margin:18px 0 8px}</style>"""
+.mform textarea.big{min-height:300px}.mk td.l{white-space:normal}.gen select{width:90px!important;min-width:0!important}#allow[hidden]{display:none!important}.tgh{margin:18px 0 8px}
+.shops button{border:0;border-radius:0;background:#fff;color:#475467;padding:0 18px;height:40px;margin:0}.shops button.on{background:var(--brand);color:#fff}</style>"""
 
 
 def _csrf():
@@ -29,48 +31,51 @@ def _state(a):
             return MV._pill("s-warn", "재고 없음 · 글을 내리세요")
         if a["now"] != a["price"]:
             return MV._pill("s-warn", f"가격 바뀜 {A._money(a['now'])}")
+        if a["moved"]:
+            return MV._pill("s-warn", "바뀜: " + ", ".join(a["moved"]))
         return MV._pill("s-ok", "올림")
     return MV._pill("s-draft", "초안" if a["photos"] else "열면 Odoo 사진을 넣음" if a["todo"] else "사진 필요")
 
 
 def view_ads(q):
-    snap, ads = A.snapshot(), A.list_ads()
-    rows = ""
-    for g in snap["models"][:40]:
-        v = g["items"][0]
-        made = sum(a["model"] == g["model"] for a in ads)
-        rows += f"""<tr><td class="l"><b>{S.esc(g['model'])}</b></td><td><b>{g['qty']}</b></td>
-          <td><b>{A.price_text(v['price'])}</b></td><td class="l">{S.esc(v['storage'])} {S.esc(v['color'])} · {v['grade']} ({A.GRADES[v['grade']]})</td>
-          <td class="l"><form method="post" action="/market/ads/new" style="margin:0">{_csrf()}
-          <input type="hidden" name="model" value="{S.esc(g['model'])}"><button class="sm">광고 만들기</button>{f' <small>{made}개 있음</small>' if made else ''}</form></td></tr>"""
-    stock = (f"""<table><thead><tr><th class="l">모델</th><th>재고</th><th>최저가</th><th class="l">최저가 물건</th><th></th></tr></thead>
-      <tbody>{rows}</tbody></table>""" if rows else "<p>아직 불러온 재고가 없습니다. 위 버튼을 누르세요.</p>")
-    devs = "".join(f"""<tr><td class="l"><b>{S.esc(d['model'])}</b></td><td><b>{A.price_text(d['price'])}</b></td>
-      <td class="l">{S.esc(d['storage'])} {S.esc(d['color'])} · {d['grade']} <small>IMEI/시리얼 끝 {S.esc(d['tail'])}</small></td><td>{len(d['photos'])}</td>
-      <td class="l">{'<small>광고 있음</small>' if any(a['lot'] == d['lot'] for a in ads) else f'''<form method="post" action="/market/ads/device" style="margin:0">{_csrf()}
-      <input type="hidden" name="lot" value="{d['lot']}"><button class="sm">광고 만들기</button></form>'''}</td></tr>""" for d in snap["devices"])
-    devs = f"""<div class="card mk"><h2>Odoo에 실물 사진이 있는 기기 <small>{len(snap['devices'])}대</small></h2><table><thead><tr><th class="l">모델</th><th>가격</th>
-      <th class="l">기기</th><th>사진</th><th></th></tr></thead><tbody>{devs}</tbody></table></div>""" if devs else ""
+    shop = A.current_shop()
+    name, snap, ads, only = A.SHOPS[shop][0], A.snapshot(shop), A.list_ads(), q.get("k") == "other"
+    shops = f"""<form method="post" action="/market/ads/shop" class="seg shops" style="margin:0 0 14px" onsubmit="showLoading('재고를 불러오는 중…')">{_csrf()}""" + "".join(
+        f'<button name="shop" value="{n}" class="{"on" if n == shop else ""}">{S.esc(v[0])}</button>' for n, v in A.SHOPS.items()) + "</form>"
+    def btn(path, field, value, label):
+        return f"""<form method="post" action="/market/ads/{path}" style="margin:0">{_csrf()}<input type="hidden" name="{field}" value="{S.esc(value)}"><button class="sm">{label}</button></form>"""
+    rows = "".join(f"""<tr><td class="l"><b>{n}. {S.esc(x['model'])}</b></td><td><b>{x['qty']}</b></td><td>{A._money(x['price']) if x['price'] else '없음'}</td>
+      <td class="l"><div class="acts">{btn('new', 'model', x['model'], '단일 광고')}{btn('multi', 'series', x['series'], '여러 품목 광고') if x['series'] else ''}</div></td></tr>"""
+                   for n, x in enumerate(A.top_stock(snap, only), 1))
+    stock = (f"""<table class="top"><thead><tr><th class="l">모델</th><th>재고</th><th>최저가</th><th></th></tr></thead><tbody>{rows}</tbody></table>""" if rows
+             else "<p>아직 불러온 재고가 없습니다. 위 버튼을 누르세요.</p>" if not snap["at"] else "<p>해당하는 재고가 없습니다.</p>")
     today = date.today().isoformat()
-    make = f"""<div class="card"><h2>광고 생성</h2>
-      <p>누를 때만 만듭니다. 재고 많은 폰부터 고르고, {A.MIX_FROM}개 이상이면 <b>하나는 꼭 맥북·아이패드·워치</b>를 넣습니다. 계정도 하나씩 나눠 줍니다.</p>
-      <form method="post" action="/market/ads/generate" style="display:flex;gap:8px;align-items:center"
+    make = f"""<div class="card"><h2>광고 생성 <small>{S.esc(name)}</small></h2>
+      <p>누를 때만 만들고, 계정도 하나씩 나눠 줍니다.</p>
+      <form method="post" action="/market/ads/generate" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"
         onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='재고를 읽고 만드는 중…'">{_csrf()}
+      <div style="flex:1 1 100%"><label style="display:block;margin:4px 0"><input type="radio" name="kind" value="one" checked> <b>단일 품목</b>
+        <small>예: 14 Pro Max 하나. 재고 많은 폰부터, {A.MIX_FROM}개 이상이면 하나는 꼭 맥북·아이패드·워치</small></label>
+      <label style="display:block;margin:4px 0"><input type="radio" name="kind" value="multi"> <b>여러 품목</b>
+        <small>예: 14, 14 Plus, 14 Pro, 14 Pro Max를 한 글에. 재고 많은 시리즈부터, {A.MIX_FROM}개 이상이면 하나는 맥북·아이패드·워치 단일 광고</small></label></div>
       <div class="gen">{MV._select('count', {str(i): f'{i}개' for i in range(1, A.MAX_BATCH + 1)}, str(max(1, min(A.MAX_BATCH, len(M.list_accounts())))))}</div><button>광고 생성</button></form></div>"""
     mine = "".join(f"""<tr><td class="l">{MV._pill('s-ok', '오늘') + ' ' if a['day'] == today else ''}<a href="/market/ad?id={a['id']}"><b>{S.esc(a['title'])}</b></a></td><td>{A._money(a['price']) if a['price'] else "—"}</td>
-      <td>{len(a['photos'])}</td><td class="l">{S.esc(a['account'] or '—')}</td><td class="l">{_state(a)}</td></tr>""" for a in ads)
+      <td>{len(a['photos'])}</td><td class="l">{S.esc(A.SHOPS[a['shop']][0])}</td><td class="l">{S.esc(a['account'] or '—')}</td><td class="l">{_state(a)}</td></tr>""" for a in ads)
     drafts = sum(not a["posted_at"] for a in ads)
     redo = f"""<form method="post" action="/market/ads/rewrite" onsubmit="return confirm('아직 안 올린 광고 {drafts}개의 제목과 내용을 새로 씁니다. 직접 고친 글도 바뀝니다. 가격, 사진, 계정은 그대로입니다.')">
       {_csrf()}<button class="sec sm">안 올린 광고 글 모두 새로 쓰기</button></form>""" if drafts else ""
-    mine = f"""<div class="card mk"><h2>내 광고</h2>{redo}<table><thead><tr><th class="l">제목</th><th>가격</th><th>사진</th><th class="l">계정</th>
+    mine = f"""<div class="card mk"><h2>내 광고</h2>{redo}<table><thead><tr><th class="l">제목</th><th>가격</th><th>사진</th><th class="l">지점</th><th class="l">계정</th>
       <th class="l">상태</th></tr></thead><tbody>{mine}</tbody></table></div>""" if ads else ""
-    body = f"""{MV.CSS}{CSS}<p><a href="/market">← 계정 목록</a></p>{make}{mine}{devs}
-    <div class="card mk"><h2>{A.SHOP} 재고 많은 순 <small>{S.esc(snap['at'] + ' 기준') if snap['at'] else ''}</small></h2>
-      <form method="post" action="/market/ads/refresh" onsubmit="this.querySelector('button').textContent='불러오는 중…'">{_csrf()}<button class="sec sm">재고·가격 새로 불러오기</button></form>
-      <p class="hint">웹사이트의 휴대폰 재고입니다. 최저가는 지금 재고가 있는 것만 봅니다. 가격이 없는 것은 광고에서 직접 넣으세요. F등급은 뺐습니다.</p>{stock}</div>
-    <div class="card"><h2>모든 광고 끝에 넣을 문구</h2><form method="post" action="/market/ads/footer">{_csrf()}
-      <div class="mform"><label>매장 안내</label><textarea name="footer">{S.esc(A.footer())}</textarea></div>
-      <p class="hint">보증 기간처럼 실제로 지키는 조건만 적으세요. 새로 만드는 광고부터 들어갑니다.</p><button class="sec">저장</button></form></div>"""
+    seg = "".join(f'<a href="/market/ads{u}" class="{"on" if on else ""}">{t}</a>' for u, on, t in (("", not only, "전체"), ("?k=other", only, "맥북·아이패드·워치")))
+    noted = f" 메모에 사진을 이미 사용했다고 나온 {len(snap['noted'])}대의 사진은 쓰지 않습니다." if snap["noted"] else ""
+    body = f"""{MV.CSS}{CSS}<p><a href="/market">← 계정 목록</a></p>{shops}{make}{mine}
+    <div class="card mk"><h2>{S.esc(name)} 재고 많은 순 10개 <small>{S.esc(snap['at'] + ' 기준') if snap['at'] else ''}</small></h2>
+      <div class="row" style="margin-bottom:8px"><div class="seg">{seg}</div>
+      <form method="post" action="/market/ads/refresh" style="margin:0" onsubmit="this.querySelector('button').textContent='불러오는 중…'">{_csrf()}<button class="sec sm">새로 불러오기</button></form></div>
+      {stock}<p class="hint">F등급은 뺐습니다. 최저가가 없으면 광고에서 직접 넣으세요.{noted}</p></div>
+    <details class="card"><summary>광고 끝에 넣을 {S.esc(name)} 매장 안내 문구</summary><form method="post" action="/market/ads/footer">{_csrf()}<input type="hidden" name="shop" value="{shop}">
+      <div class="mform"><label>매장 안내</label><textarea name="footer">{S.esc(A.footer(shop))}</textarea></div>
+      <p class="hint">보증 기간처럼 실제로 지키는 조건만 적으세요. 새로 만드는 광고부터 들어갑니다.</p><button class="sec">저장</button></form></details>"""
     return S.page("광고 만들기", body, "market", q.get("msg"), q.get("err") == "1")
 
 
@@ -94,19 +99,29 @@ def view_ad(q):
     tags = A.clean_tags(a["tags"])
     if a["posted_at"]:
         typer.HOT.disarm(a["id"])
-    else:
+    elif not phone.ON:
         typer.HOT.arm(a["id"], tags)
+    how = """<p>Facebook의 태그 칸에서 한 단어씩 붙여넣고 Enter를 누르세요. 누를 때마다 다음 단어를 복사합니다.</p>
+      <p><button type="button" class="sec" onclick="nextTag(this)">다음 태그 복사</button></p>""" if phone.ON else f"""<p>Facebook <b>태그 칸을 클릭</b>한 다음 <b>{typer.HOTKEY}</b>를 누르고 손을 떼세요. 단어마다 Enter까지 넣습니다.</p>
+      <p id="hot" class="hint"></p>
+      <p style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="allow" hidden onclick="tagState(1)">Mac 허용하기 (처음 한 번)</button>
+      <button type="button" class="sec" onclick="nextTag(this)">다음 태그 복사</button></p>
+      <p class="hint">끝날 때까지 키보드와 마우스를 만지지 마세요. 다른 창으로 가면 멈춥니다. 마지막으로 연 광고의 태그가 들어갑니다.</p>"""
     save_btn = f'<p><button type="button" onclick="savePics()">⬇ 사진 {len(a["photos"])}장 모두 저장</button></p>'
     price = f"{a['price']:g}"
+    if a["moved"]:
+        warn = f'<p class="warnlist" style="padding:0">글을 쓴 뒤에 바뀐 것: {S.esc(", ".join(a["moved"]))}. {"Facebook 글의 가격표를 고치세요." if a["posted_at"] else "아래 다른 글로 새로 쓰기를 누르면 맞춰집니다."}</p>' + warn
+    gone = [d for d in A.snapshot(a["shop"])["noted"] if d["lot"] == a["lot"]] if a["lot"] else []
+    skipped = '<p class="hint">이 기기의 Odoo 사진은 메모에 이미 사용했다고 나와서 가져오지 않았습니다. 새로 찍은 사진을 넣으세요.</p>' if gone and not a["posted_at"] else ""
     which = f" 이 기기의 IMEI/시리얼 끝 4자리는 <b>{S.esc(a['tail'])}</b>입니다." if a["lot"] else ""
     on, used = bool(a["posted_at"]), len(A.odoo_photos_used(a))
     note = ""
     if on and a["noted_at"]:
         note = f'<p class="okline">Odoo 기기 메모에 "Facebook에 사용함"이라고 적었습니다. ({S.esc(a["noted_at"])})</p>'
-    elif (on and used) or a["noted_at"]:
+    elif (on and used) or a["noted_at"] or a["noted_lots"]:
         note = f"""<form method="post" action="/market/ad/note">{hid}<button class="sec sm">{'Odoo에 "Facebook에 사용함" 적기' if on else 'Odoo에 사용 취소 적기'}</button></form>"""
     elif used:
-        note = '<p class="hint">누르면 Odoo의 이 기기 메모에도 "Facebook에 사용함"이라고 적습니다.</p>'
+        note = '<p class="hint">누르면 Odoo의 기기 메모에도 "Facebook에 사용함"이라고 적습니다.</p>'
     done = (f"""<p>{S.esc(a['posted_at'])}에 올린 것으로 표시했습니다. {_state(a)}</p>
       <form method="post" action="/market/ad/unpost">{hid}<button class="sec sm">올림 표시 취소</button></form>""" if a["posted_at"] else
             f"""<form method="post" action="/market/ad/post">{hid}<button>올렸음으로 표시</button></form>""")
@@ -115,7 +130,7 @@ def view_ad(q):
     <div class="card"><h2>1. 사진 {len(a['photos'])}장</h2>
       <p>파는 물건을 매장에서 직접 찍은 사진을 넣으세요. 다른 광고에 쓴 사진과 같거나 거의 같으면 막습니다. 촬영 위치 정보는 지우고 저장합니다.
 </p>
-      <p class="warnlist" style="padding:0"><b>사진을 눌러 크게 보고, IMEI 라벨이나 고객 정보가 보이면 빼세요.</b> 바코드가 보이는 사진은 자동으로 빼지만 놓칠 수 있습니다.</p><p id="odoo" class="hint"></p>
+      <p class="warnlist" style="padding:0"><b>사진을 눌러 크게 보고, IMEI 라벨이나 고객 정보가 보이면 빼세요.</b> 바코드가 보이는 사진은 자동으로 빼지만 놓칠 수 있습니다.</p><p id="odoo" class="hint"></p>{skipped}
       <div class="ph">{pics}</div>{save_btn if a['photos'] else ''}{'' if a['posted_at'] else '<input type="file" id="pics" accept="image/*" multiple onchange="addPics(this)">'}</div>
     <div class="card"><h2>2. 제목 · 내용 · 가격</h2>{warn}
       <form method="post" action="/market/ad/save">{hid}<div class="mform">
@@ -128,12 +143,8 @@ def view_ad(q):
       <button type="button" class="sec sm" onclick="savePics()">사진 모두 저장</button>{opener}</div></div>
       <h3 class="tgh">태그 {len(tags)}개</h3>
       <div class="acts" style="display:flex;gap:6px;flex-wrap:wrap">{''.join(f'<span class="tag s-draft tg">{S.esc(t)}</span>' for t in tags)}</div>
-      <p>Facebook <b>태그 칸을 클릭</b>한 다음 <b>{typer.HOTKEY}</b>를 누르고 손을 떼세요. 단어마다 Enter까지 넣습니다.</p>
-      <p id="hot" class="hint"></p>
-      <p style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="allow" hidden onclick="tagState(1)">Mac 허용하기 (처음 한 번)</button>
-      <button type="button" class="sec" onclick="nextTag(this)">다음 태그 복사</button></p>
-      <p class="hint">끝날 때까지 키보드와 마우스를 만지지 마세요. 다른 창으로 가면 멈춥니다. 마지막으로 연 광고의 태그가 들어갑니다.</p>
-      <p>Facebook의 상태(Condition) 칸은 <b>{A.FB_COND.get(a['grade'], '')}</b>로 고르세요. 지금 이 물건 재고: <b>{a['stock']}</b>.{which}</p>{done}{note}</div>
+      {how}
+      <p>Facebook의 상태(Condition) 칸은 <b>{A.FB_COND.get(a['grade'], '')}</b>로, 위치는 <b>{S.esc(A.SHOPS[a['shop']][1])}</b>로 고르세요. 지금 이 {'시리즈' if a['multi'] else '물건'} 재고: <b>{a['stock']}</b>.{which}</p>{done}{note}</div>
     <div class="card"><form method="post" action="/market/ad/delete" onsubmit="return confirm('이 광고 초안과 넣은 사진을 앱에서 지웁니다. 되돌릴 수 없습니다. (Facebook 글은 그대로입니다)')">
       {hid}<button class="sec sm">앱에서 광고 삭제</button></form></div>{MV._script()}
     <script>
@@ -147,9 +158,9 @@ def view_ad(q):
         if(j.count)mark(j.count);
         h.textContent=j.error||(!j.allowed?'아직 단축키를 쓸 수 없습니다. 아래 버튼을 누르고 손쉬운 사용에서 PartsReorder를 켜세요.':
           j.ad!=={a['id']}?'지금은 다른 광고의 태그가 준비되어 있습니다. 이 화면을 새로고침하세요.':j.note||'단축키 준비됨');}}catch(e){{h.textContent='앱과 연결이 끊겼습니다.';}}}}
-    {'' if a['posted_at'] else 'tagState();setInterval(()=>tagState(),2500);'}
+    {'' if a['posted_at'] or phone.ON else 'tagState();setInterval(()=>tagState(),2500);'}
     async function savePics(){{const r=await fetch('/market/ad/folder',{{method:'POST',body:new URLSearchParams({{csrf:"{S.CSRF}",id:{a['id']}}})}});
-      const j=await r.json(); if(j.error)alert(j.error);else toast('사진 '+j.n+'장을 다운로드 폴더에 저장했습니다. IMEI 라벨이 없는지 확인하세요.');}}
+      const j=await r.json(); if(j.error)alert(j.error);else toast('사진 '+j.n+'장을 {'갤러리의 PhoneExchange 앨범' if phone.ON else '다운로드 폴더'}에 저장했습니다. IMEI 라벨이 없는지 확인하세요.');}}
     function look(img){{const c=document.createElement('canvas');c.width=17;c.height=16;const x=c.getContext('2d',{{willReadFrequently:true}});
       x.imageSmoothingQuality='high';x.drawImage(img,0,0,17,16);const d=x.getImageData(0,0,17,16).data;let h='';
       for(let y=0;y<16;y++)for(let k=0;k<16;k+=4){{let n=0;for(let i=0;i<4;i++){{const p=(y*17+k+i)*4,g=o=>d[o]*3+d[o+1]*6+d[o+2];n=n*2+(g(p)>g(p+4)?1:0);}}h+=n.toString(16);}}
@@ -167,7 +178,7 @@ def view_ad(q):
       if(bad.length)alert(bad.join('\\n')); if(ok)location.reload(); else el.value='';}}
     (async()=>{{const todo={json.dumps([] if a['posted_at'] else a['todo'])},o=document.getElementById('odoo');if(!todo.length)return;let ok=0;const bad=[];
       for(const i of todo){{o.textContent=`Odoo 사진을 넣는 중… ${{ok+bad.length+1}}/${{todo.length}}`;
-        try{{const r=await fetch('/market/odoo-photo?ad={a['id']}&id='+i);if(!r.ok)throw 0;const m=await addOne(await r.blob(),'Odoo 사진 '+i,i);if(m)bad.push(m);else ok++;}}
+        try{{const r=await fetch('/market/odoo-photo?ad={a['id']}&id='+i);if(r.status==409){{await post({{src:i,skip:1}});bad.push('Odoo 사진 '+i+': 메모에 이미 사용했다고 나와서 뺐습니다.');continue;}}if(!r.ok)throw 0;const m=await addOne(await r.blob(),'Odoo 사진 '+i,i);if(m)bad.push(m);else ok++;}}
         catch(e){{bad.push('Odoo 사진 '+i+': 받지 못했습니다.');}}}}
       if(bad.length)alert(bad.join('\\n'));if(ok)location.reload();else o.textContent=bad.join(' / ');}})();
     </script>"""
@@ -182,13 +193,15 @@ def photo(q, start):
 
 
 def odoo_photo(q, start):
-    data = b""
+    data, bad = b"", "404 Not Found"
     if q.get("ad", "").isdigit() and q.get("id", "").isdigit():
         try:
             data = A.odoo_photo(int(q["ad"]), int(q["id"]))
+        except A.PhotoUsed:
+            bad = "409 Conflict"
         except (OdooError, OSError):
             S._log.exception("Odoo 사진 받기 실패")
-    start("200 OK" if data else "404 Not Found", [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store"),
+    start("200 OK" if data else bad, [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store"),
                                                   ("X-Content-Type-Options", "nosniff")])
     return [data]
 
@@ -209,13 +222,19 @@ def handle_post(path, form, start):
     ad = int(g("id")) if g("id").isdigit() else 0
     back = f"/market/ad?id={ad}" if ad else "/market/ads"
     as_json = path in ("/market/ad/photo", "/market/ad/folder", "/market/ad/tags")
+    shop = A.current_shop()
     try:
+        if path == "/market/ads/shop":
+            A.set_shop(int(g("shop") or 0))
+            shop = A.current_shop()
+            A.refresh(A.gateway(), shop)
+            return S.redirect(start, back, msg=f"{A.SHOPS[shop][0]} 지점으로 바꿨습니다.")
         if path == "/market/ads/refresh":
-            snap = A.refresh(A.gateway())
-            return S.redirect(start, back, msg=f"{A.SHOP} 재고를 불러왔습니다. 모델 {len(snap['models'])}개, 실물 사진 있는 기기 {len(snap['devices'])}대")
+            snap = A.refresh(A.gateway(), shop)
+            return S.redirect(start, back, msg=f"{A.SHOPS[shop][0]} 재고를 불러왔습니다. 모델 {len(snap['models'])}개, 실물 사진 있는 기기 {len(snap['devices'])}대")
         if path == "/market/ads/generate":
-            A.refresh(A.gateway())
-            made = A.generate(int(g("count") or 1))
+            A.refresh(A.gateway(), shop)
+            made = (A.generate_multi if g("kind") == "multi" else A.generate)(int(g("count") or 1), shop)
             if not made:
                 raise ValueError("새로 광고할 물건이 없습니다. 매장에서 사진을 찍어 Odoo 기기에 올려 주세요.")
             return S.redirect(start, f"/market/ad?id={made[0]}" if len(made) == 1 else back, msg=f"광고 초안 {len(made)}개를 만들었습니다.")
@@ -227,12 +246,14 @@ def handle_post(path, form, start):
                 typer.ask_permission()
             return MV._json(start, typer.HOT.state())
         if path == "/market/ads/device":
-            return S.redirect(start, f"/market/ad?id={A.create_device_ad(int(g('lot')))}", msg="초안을 만들었습니다. Odoo 사진을 넣는 동안 잠시 기다리세요.")
+            return S.redirect(start, f"/market/ad?id={A.create_device_ad(int(g('lot')), shop)}", msg="초안을 만들었습니다. Odoo 사진을 넣는 동안 잠시 기다리세요.")
         if path == "/market/ads/footer":
-            A.save_footer(g("footer"))
+            A.save_footer(g("footer"), int(g("shop")) if g("shop").isdigit() and int(g("shop")) in A.SHOPS else shop)
             return S.redirect(start, back, msg="저장했습니다.")
+        if path == "/market/ads/multi":
+            return S.redirect(start, f"/market/ad?id={A.create_multi(g('series'), shop=shop)}", msg="여러 품목 초안을 만들었습니다. 가격표와 사진을 확인하세요.")
         if path == "/market/ads/new":
-            return S.redirect(start, f"/market/ad?id={A.create_ad(g('model'))}", msg="초안을 만들었습니다. 사진을 넣고 내용을 확인하세요.")
+            return S.redirect(start, f"/market/ad?id={A.create_best(g('model'), shop)}", msg="초안을 만들었습니다. 사진을 넣고 내용을 확인하세요.")
         if not A.get_ad(ad):
             raise ValueError("광고를 찾을 수 없습니다.")
         if path == "/market/ad/photo":

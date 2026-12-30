@@ -15,15 +15,17 @@ import sys
 import urllib.request
 from datetime import datetime
 
-from . import ad_text, engine, market, netssl, store
+from . import ad_text, engine, market, netssl, phone, store
 
 netssl.setup()
 
 SITE = "https://soh.phonexchange.com.au"
-SHOP, SHOP_ID = "Strathfield", 25
+# 지점: 번호는 Odoo의 판매 위치이면서 웹사이트의 지점 번호 → (글에 쓰는 이름, 주까지 쓴 이름, 태그)
+SHOPS = {25: ("Strathfield", "Strathfield NSW", ("Strathfield", "Sydney")), 21: ("Sydney CBD", "Sydney CBD NSW", ("Sydney CBD", "Sydney")),
+         29: ("Melbourne", "Melbourne VIC", ("Melbourne",))}
+SHOP_ID = 25            # 처음 고른 지점이 없을 때
 GRADES = {"N": "Brand New", "S": "Premium", "A": "Like New", "B": "Excellent", "C": "Good", "D": "Fair"}   # 웹사이트 표기
 FB_COND = {"N": "New", "S": "Used - Like New", "A": "Used - Like New", "B": "Used - Good", "C": "Used - Good", "D": "Used - Fair"}
-FOOTER = ad_text.FOOTER
 SAME_PHOTO = 34         # 256칸 중 이만큼까지 달라도 같은 사진으로 본다 (매장 사진 167장: 다른 사진은 42 이상, 줄인 사진은 34 이하)
 MAX_TAGS = 20
 MAX_BATCH = 10
@@ -113,10 +115,38 @@ def split_name(display):
     return name[:m.start()], size, " ".join(rest), parts[-1]
 
 
-def load_devices(gw):
+def says_used(text):
+    """메모 한 건이 사진을 광고에 썼다는 말인지. True / False(취소함) / None(상관없는 메모).
+    '카메라 부품 사용' 같은 수리 메모와 헷갈리지 않게 Facebook이나 사진이라는 말이 같은 줄에 있어야 한다."""
+    out = None
+    for line in re.sub(r"<(?:br|/p|/div|/li)[^>]*>", "\n", text or "", flags=re.I).split("\n"):
+        line = re.sub(r"<[^>]+>|&nbsp;", " ", line)
+        if not re.search(r"facebook|\bfb\b|marketplace|페이스북|페북|마켓플레이스|사진|photo", line, re.I) or not re.search(r"사용|썼|씀|\bused\b", line, re.I):
+            continue
+        out = not re.search(r"취소|미사용|안\s*(?:함|했|씀|썼)|사용\s*(?:전|안)|사용하지|not used|unused", line, re.I)
+    return out
+
+
+def noted_lots(gw, lots):
+    """메모(설명 칸이나 메모 기록)에 사진을 이미 썼다고 나온 기기들. 메모 기록은 가장 나중 것을 따른다."""
+    lots, state = list(lots), {}
+    if not lots:
+        return set()
+    for x in gw.search_read("stock.lot", [("id", "in", lots), ("note", "!=", False)], ["note"]):
+        state[x["id"]] = says_used(x["note"])
+    words = ["사용", "썼", "씀", "used"]
+    for m in gw.search_read("mail.message", [("model", "=", "stock.lot"), ("res_id", "in", lots)] + ["|"] * (len(words) - 1)
+                            + [("body", "ilike", x) for x in words], ["res_id", "body"], order="id"):
+        said = says_used(m["body"])
+        if said is not None:
+            state[m["res_id"]] = said
+    return {k for k, v in state.items() if v}
+
+
+def load_devices(gw, shop=SHOP_ID):
     """매장에 있는 기기(IMEI별). 읽기만 한다.
-    → (실물 사진이 있는 기기, 맥북·태블릿·워치 전부, 매장에 있는 lot id들)"""
-    quants = gw.search_read("stock.quant", [("location_id", "child_of", SHOP_ID), ("quantity", ">", 0), ("lot_id", "!=", False)],
+    → (쓸 수 있는 실물 사진이 있는 기기, 맥북·태블릿·워치 전부, 매장에 있는 lot id들, 사진을 이미 쓴 기기)"""
+    quants = gw.search_read("stock.quant", [("location_id", "child_of", shop), ("quantity", ">", 0), ("lot_id", "!=", False)],
                             ["product_id", "lot_id", "reserved_quantity"])
     lots = {q["lot_id"][0]: q for q in quants}
     photos = {}
@@ -128,19 +158,41 @@ def load_devices(gw):
     prices = {p["product_id"][0]: p["fixed_price"] for p in gw.search_read(
         "product.pricelist.item", [("pricelist_id", "=", 1), ("compute_price", "=", "fixed"), ("product_id", "in", pids)],
         ["product_id", "fixed_price"]) if p["product_id"]}
-    devices, others = [], []
+    devices, others, noted, done = [], [], [], noted_lots(gw, photos)
     for lot in want:
         q, ids = lots[lot], photos.get(lot, [])
         model, storage, color, grade = split_name(q["product_id"][1])
         if not grade or q["reserved_quantity"]:
             continue
         d = {"lot": lot, "tail": str(q["lot_id"][1])[-4:], "id": str(q["product_id"][0]), "model": model, "storage": storage,
-             "color": color, "grade": grade, "price": prices.get(q["product_id"][0]) or 0, "qty": 1, "photos": ids[:10]}
-        if ids:
+             "color": color, "grade": grade, "price": prices.get(q["product_id"][0]) or 0, "qty": 1, "photos": [] if lot in done else ids[:10]}
+        if lot in done:
+            noted.append(d)
+        elif ids:
             devices.append(d)
         if kind_of(model):
             others.append(d)
-    return devices, others, sorted(lots)
+    return devices, others, sorted(lots), noted
+
+
+SERIES = re.compile(r"iPhone \d+|Galaxy S\d+|Galaxy Z (?:Flip|Fold)|(?:Google )?Pixel \d+")
+
+
+def series_list(snap):
+    """여러 품목 광고로 묶을 수 있는 시리즈. 재고 많은 순. 가격 있는 모델이 둘 이상일 때만.
+    → [{"series", "qty", "items": [모델마다 가장 싼 재고]}]. items의 첫 번째가 광고 가격이 된다:
+    시리즈 이름과 같은 기본 모델(iPhone 14)이 있으면 그것, 없으면 가장 싼 것. 나머지는 싼 순."""
+    out = {}
+    for g in snap["models"]:
+        m = SERIES.match(g["model"])
+        best = next((i for i in g["items"] if i["price"]), None)
+        if m and best:
+            s = out.setdefault(m[0], {"series": m[0], "qty": 0, "items": []})
+            s["qty"] += sum(i["qty"] for i in g["items"] if i["price"])
+            s["items"].append(best)
+    for s in out.values():
+        s["items"].sort(key=lambda i: (i["model"] != s["series"], i["price"], i["model"]))
+    return sorted((s for s in out.values() if len(s["items"]) > 1), key=lambda s: (-s["qty"], s["series"]))
 
 
 def gateway():
@@ -148,31 +200,45 @@ def gateway():
     return None if s.get("demo_mode") else engine.make_gateway(s)
 
 
-def _snap():
-    return os.path.join(store.DATA_DIR, "ads_stock.json")
+def current_shop():
+    """광고 화면에서 고른 지점."""
+    n = store.load_settings().get("ads_shop")
+    return n if n in SHOPS else SHOP_ID
 
 
-def refresh(gw=None):
-    catalog = parse_catalog(_get(f"/sell/5/{SHOP_ID}"))
-    qty = json.loads(_get(f"/api/stock/{SHOP_ID}"))["availableMap"]
-    snap = {"at": datetime.now().strftime("%Y-%m-%d %H:%M"), "models": group_stock(catalog, qty), "devices": [], "others": [], "lots": []}
+def set_shop(shop):
+    if shop not in SHOPS:
+        raise ValueError("없는 지점입니다.")
+    s = store.load_settings()
+    s["ads_shop"] = shop
+    store.save_settings(s)
+
+
+def _snap(shop=SHOP_ID):
+    return os.path.join(store.DATA_DIR, "ads_stock.json" if shop == SHOP_ID else f"ads_stock_{int(shop)}.json")
+
+
+def refresh(gw=None, shop=SHOP_ID):
+    catalog = parse_catalog(_get(f"/sell/5/{shop}"))
+    qty = json.loads(_get(f"/api/stock/{shop}"))["availableMap"]
+    snap = {"at": datetime.now().strftime("%Y-%m-%d %H:%M"), "models": group_stock(catalog, qty), "devices": [], "others": [], "lots": [], "noted": []}
     if not snap["models"]:
         raise ValueError("팔 수 있는 재고를 하나도 읽지 못해 예전 목록을 그대로 두었습니다.")
     if gw:
-        snap["devices"], snap["others"], snap["lots"] = load_devices(gw)
-    tmp = _snap() + ".tmp"
+        snap["devices"], snap["others"], snap["lots"], snap["noted"] = load_devices(gw, shop)
+    tmp = _snap(shop) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(snap, f, ensure_ascii=False)
-    os.replace(tmp, _snap())
+    os.replace(tmp, _snap(shop))
     return snap
 
 
-def snapshot():
+def snapshot(shop=SHOP_ID):
     try:
-        with open(_snap(), encoding="utf-8") as f:
-            return {"devices": [], "others": [], "lots": [], **json.load(f)}
+        with open(_snap(shop), encoding="utf-8") as f:
+            return {"devices": [], "others": [], "lots": [], "noted": [], **json.load(f)}
     except (OSError, ValueError):
-        return {"at": None, "models": [], "devices": [], "others": [], "lots": []}
+        return {"at": None, "models": [], "devices": [], "others": [], "lots": [], "noted": []}
 
 
 # ----------------------------------------------------------------------
@@ -194,7 +260,7 @@ def _money(p):
 
 
 # 광고마다 글이 똑같지 않게 돌려 쓰는 문구. 모두 사실만 적는다.
-def write_ad(group, footer=FOOTER, item=None, style=0, before=()):
+def write_ad(group, footer=None, item=None, style=0, before=(), shop=SHOP_ID):
     """물건 하나를 파는 글 (item이 없으면 가장 싼 재고). 제목·가격·상태가 모두 그 물건과 맞는다.
     before(최근 글들)가 있으면 여러 벌을 써 보고 그 글들과 가장 덜 겹치는 것을 고른다."""
     v = item or group["items"][0]
@@ -207,16 +273,33 @@ def write_ad(group, footer=FOOTER, item=None, style=0, before=()):
     best = None
     for n in range(80 if before else 1):
         title, body = ad_text.compose(
-            random.Random(style * 1000 + n), " ".join(x for x in (_brand(model), v["storage"]) if x), model, SHOP,
+            random.Random(style * 1000 + n), " ".join(x for x in (_brand(model), v["storage"]) if x), model, SHOPS[shop][0],
             _money(v["price"]) if v["price"] else NO_PRICE, (v["grade"], GRADES[v["grade"]]), v["color"], not kind_of(model), v["storage"],
-            others, bool(v.get("photos")), footer)
+            others, bool(v.get("photos")), footer, SHOPS[shop][1])
         score = max((ad_text.overlap(body, b) for b in before), default=0)
         if best is None or score < best[0]:
             best = score, title, body
     return {"title": best[1], "body": best[2], "price": v["price"], "variant": v["id"], "grade": v["grade"]}
 
 
-def make_tags(model, storage="", color="", grade=""):
+def write_multi(s, footer=None, style=0, before=(), real=False, shop=SHOP_ID):
+    """여러 품목을 한 번에 파는 글. 제목에는 모델들, 가격은 첫 번째 물건, 내용에는 모델마다 다른 가격."""
+    base, best = s["items"][0], None
+    rows = [(i["model"], i["storage"], i["grade"], GRADES[i["grade"]], _money(i["price"])) for i in s["items"]]
+    for n in range(80 if before else 1):
+        title, body = ad_text.compose_multi(random.Random(style * 1000 + n), _brand(s["series"]), s["series"], rows, SHOPS[shop][0], real, footer, SHOPS[shop][1])
+        score = max((ad_text.overlap(body, b) for b in before), default=0)
+        if best is None or score < best[0]:
+            best = score, title, body
+    return {"title": best[1], "body": best[2], "price": base["price"], "variant": base["id"], "grade": base["grade"]}
+
+
+def multi_tags(s, shop=SHOP_ID):
+    base = s["items"][0]
+    return clean_tags(",".join([i["model"] for i in s["items"]] + make_tags(base["model"], "", "", base["grade"], shop)))
+
+
+def make_tags(model, storage="", color="", grade="", shop=SHOP_ID):
     """이 물건과 실제로 관계있는 검색어만 (관계없는 태그는 규정 위반)."""
     brand = _brand(model)
     kind = next((k for w, k in (("Watch", "Smart Watch"), ("iPad", "Tablet"), ("Tab", "Tablet"), ("MacBook", "Laptop"), ("Pencil", ""))
@@ -228,7 +311,7 @@ def make_tags(model, storage="", color="", grade=""):
     if model.startswith("Galaxy"):
         maker = "Samsung"
     used = f"Used {kind}" if kind and grade and grade != "N" else ""
-    raw = [short, f"{short} {storage}".strip(), family, maker, kind, used, storage, color if len(color) <= 25 else "", SHOP, "Sydney"]
+    raw = [short, f"{short} {storage}".strip(), family, maker, kind, used, storage, color if len(color) <= 25 else "", *SHOPS[shop][2]]
     out = []
     for t in raw:
         if t and t.lower() not in (x.lower() for x in out):
@@ -290,7 +373,8 @@ def _db():
         id INTEGER PRIMARY KEY AUTOINCREMENT, ad_id INTEGER, label TEXT, sha TEXT, look TEXT, file TEXT, added_at TEXT
     );
     """)
-    for table, col in (("fb_photos", "src INTEGER"), ("fb_ads", "noted_at TEXT DEFAULT ''")):       # 1.7.2까지의 표에는 없다
+    for table, col in (("fb_photos", "src INTEGER"), ("fb_ads", "noted_at TEXT DEFAULT ''"),
+                       ("fb_ads", f"shop INTEGER DEFAULT {SHOP_ID}"), ("fb_ads", "multi TEXT DEFAULT ''"), ("fb_ads", "lots TEXT DEFAULT '[]'"), ("fb_ads", "noted_lots TEXT DEFAULT '[]'")):       # 1.7.2까지의 표에는 없다
         if col.split()[0] not in [x[1] for x in c.execute(f"PRAGMA table_info({table})")]:
             c.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
     return c
@@ -302,16 +386,29 @@ def _recent(c, but=0):
 
 def rewrite(ad_id):
     """아직 안 올린 초안의 제목과 내용을 다른 글로 바꾼다. 물건, 가격, 계정, 사진, 태그는 그대로."""
-    a, snap = get_ad(ad_id), snapshot()
+    a = get_ad(ad_id)
     if not a or a["posted_at"]:
         raise ValueError("이미 올린 광고의 글은 바꾸지 않습니다.")
+    shop = a["shop"]
+    snap, foot = snapshot(shop), _foot(shop)
+    if a["multi"]:
+        s = next((s for s in series_list(snap) if s["series"] == a["multi"]["series"]), None)
+        if not s:
+            raise ValueError("지금은 이 시리즈의 재고가 두 모델이 안 됩니다. 재고를 새로 불러오거나 이 광고를 지우세요.")
+        if s["items"][0]["id"] == a["variant"] and a["price"]:          # 직접 고친 가격은 그대로
+            s = {**s, "items": [{**s["items"][0], "price": a["price"]}] + s["items"][1:]}
+        with store._lock, _db() as c:
+            new = write_multi(s, foot, random.randrange(10 ** 6), _recent(c, a["id"]) + [a["body"]], bool(a["lots"]), shop)
+            c.execute("UPDATE fb_ads SET title=?, body=?, price=?, variant=?, grade=?, multi=? WHERE id=?",
+                      (new["title"], new["body"], new["price"], new["variant"], new["grade"], _multi_json(s), a["id"]))
+        return
     g = next((g for g in snap["models"] if g["model"] == a["model"]), None)
-    pool = [d for d in snap["devices"] + snap["others"] if d["lot"] == a["lot"]] if a["lot"] else [i for i in (g or {"items": []})["items"] if i["id"] == a["variant"]]
+    pool = [d for d in snap["devices"] + snap["others"] + snap["noted"] if d["lot"] == a["lot"]] if a["lot"] else [i for i in (g or {"items": []})["items"] if i["id"] == a["variant"]]
     if not pool:
         raise ValueError("지금 재고에 없는 물건입니다. 재고를 새로 불러오거나 이 광고를 지우세요.")
     item = {**pool[0], "model": a["model"], "price": a["price"] or pool[0]["price"], "photos": pool[0].get("photos") if a["lot"] else []}
     with store._lock, _db() as c:
-        new = write_ad(g, footer(), item, random.randrange(10 ** 6), _recent(c, a["id"]) + [a["body"]])
+        new = write_ad(g, foot, item, random.randrange(10 ** 6), _recent(c, a["id"]) + [a["body"]], shop)
         c.execute("UPDATE fb_ads SET title=?, body=?, price=? WHERE id=?", (new["title"], new["body"], new["price"], a["id"]))
 
 
@@ -327,40 +424,118 @@ def rewrite_all():
     return done, bad
 
 
-def _insert(model, group, item=None, day="", account=None):
+def _insert(model, group, item=None, day="", account=None, shop=SHOP_ID):
     with store._lock, _db() as c:
         style = c.execute("SELECT COALESCE(MAX(id), 0) FROM fb_ads").fetchone()[0]
-        a = write_ad(group, footer(), item, style, _recent(c))
+        a = write_ad(group, _foot(shop), item, style, _recent(c), shop)
         dev = item if item and item.get("lot") else {}
         v = item or group["items"][0]
-        return c.execute("INSERT INTO fb_ads(model, variant, grade, price, title, body, created_at, lot, tail, day, todo, tags, account_id) "
-                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        return c.execute("INSERT INTO fb_ads(model, variant, grade, price, title, body, created_at, lot, tail, day, todo, tags, account_id, shop) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (model, a["variant"], a["grade"], a["price"], a["title"], a["body"], market._now(),
                           dev.get("lot"), dev.get("tail", ""), day, json.dumps(dev.get("photos", [])),
-                          ", ".join(make_tags(model, v["storage"], v["color"], v["grade"])), account)).lastrowid
+                          ", ".join(make_tags(model, v["storage"], v["color"], v["grade"], shop)), account, shop)).lastrowid
 
 
-def create_ad(model):
-    g = next((x for x in snapshot()["models"] if x["model"] == model), None)
+def _multi_json(s):
+    return json.dumps({"series": s["series"], "prices": {i["model"]: i["price"] for i in s["items"]}}, ensure_ascii=False)
+
+
+def create_multi(series, day="", account=None, shop=SHOP_ID):
+    """여러 품목 초안. 실물 사진은 모델마다 기기 한 대씩, 아직 어느 광고에도 안 쓴 것에서 가져온다."""
+    snap = snapshot(shop)
+    s = next((s for s in series_list(snap) if s["series"] == series), None)
+    if not s:
+        raise ValueError("이 시리즈는 지금 가격 있는 재고가 두 모델이 안 됩니다. 재고를 새로 불러오세요.")
+    used, picked = {x for a in list_ads() for x in ad_lots(a)}, []
+    for i in s["items"]:
+        free = [d for d in snap["devices"] if d["model"] == i["model"] and d["lot"] not in used]
+        if free:
+            picked.append(min(free, key=lambda d: (d["id"] != i["id"], not d["price"], d["price"], d["lot"])))
+    each = max(1, 10 // max(1, len(picked)))            # Facebook에 넣기 좋게 모두 합쳐 10장까지
+    todo = [p for d in picked for p in d["photos"][:each]][:10]
+    with store._lock, _db() as c:
+        style = c.execute("SELECT COALESCE(MAX(id), 0) FROM fb_ads").fetchone()[0]
+        a = write_multi(s, _foot(shop), style, _recent(c), bool(picked), shop)
+        return c.execute("INSERT INTO fb_ads(model, variant, grade, price, title, body, created_at, day, todo, tags, account_id, multi, lots, shop) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (f"{s['series']} 여러 품목", a["variant"], a["grade"], a["price"], a["title"], a["body"], market._now(), day, json.dumps(todo),
+                          ", ".join(multi_tags(s, shop)), account, _multi_json(s), json.dumps([d["lot"] for d in picked]), shop)).lastrowid
+
+
+def _accounts():
+    return [a["id"] for a in market.list_accounts() if a["health"] != "blocked"]
+
+
+def _other_at(count, ads):
+    """이번 묶음에서 맥북·태블릿·워치를 넣을 자리. 늘 같은 계정이 맡지 않게 돌아간다. MIX_FROM개보다 적으면 -1."""
+    return count - 1 - sum(bool(kind_of(a["model"])) for a in ads) % count if count >= MIX_FROM else -1
+
+
+def generate_multi(count, shop=SHOP_ID):
+    """여러 품목 초안을 count개. 한 번에 같은 시리즈를 두 번 만들지 않는다. 덜 광고한 시리즈 먼저, 그중 재고 많은 순.
+    MIX_FROM개 이상이면 하나는 맥북·태블릿·워치 단일 광고로 (기종마다 사양이 달라 묶지 않는다)."""
+    count, today, accounts = max(1, min(MAX_BATCH, count)), datetime.now().strftime("%Y-%m-%d"), _accounts()
+    ads = [a for a in list_ads() if a["shop"] == shop]
+    done = [a["multi"]["series"] for a in ads if a["multi"]]
+    plan = [s["series"] for s in sorted(series_list(snapshot(shop)), key=lambda s: done.count(s["series"]))]
+    at, other = _other_at(count, ads), _next_other(shop)
+    if at >= 0 and other:
+        plan.insert(min(at, len(plan)), None)
+    made = []
+    for i, series in enumerate(plan[:count]):
+        acc = accounts[i % len(accounts)] if accounts else None
+        made.append(create_multi(series, today, acc, shop) if series else _insert(*other, today, acc, shop))
+    return made
+
+
+def top_stock(snap, others=False, limit=10):
+    """재고 많은 순 모델 → [{"model", "qty", "price", "series"}]. others=True면 맥북·태블릿·워치만."""
+    rows = {} if others else {g["model"]: {"model": g["model"], "qty": g["qty"], "price": g["items"][0]["price"]} for g in snap["models"]}
+    for d in snap["others"]:
+        if d["model"] in rows and "own" not in rows[d["model"]]:
+            continue                                    # 웹사이트 재고에 이미 센 모델
+        x = rows.setdefault(d["model"], {"model": d["model"], "qty": 0, "price": 0, "own": 1})
+        x["qty"] += 1
+        x["price"] = min(p for p in (x["price"], d["price"]) if p) if x["price"] or d["price"] else 0
+    series = {i["model"]: s["series"] for s in series_list(snap) for i in s["items"]}
+    return [{**x, "series": series.get(x["model"], "")} for x in sorted(rows.values(), key=lambda x: (-x["qty"], x["model"]))[:limit]]
+
+
+def create_best(model, shop=SHOP_ID):
+    """이 모델의 단일 광고. 아직 광고하지 않은 실물 사진 있는 기기 먼저, 없으면 가장 싼 재고."""
+    snap, used = snapshot(shop), {x for a in list_ads() for x in ad_lots(a)}
+    g = next((x for x in snap["models"] if x["model"] == model), None)
+    free = {d["lot"]: d for d in snap["devices"] + ([] if g else snap["others"]) if d["model"] == model and d["lot"] not in used}
+    if free:
+        return _insert(model, g, min(free.values(), key=lambda d: (not d["photos"], not d["price"], d["price"], d["lot"])), shop=shop)
+    if not g and any(d["model"] == model for d in snap["others"]):
+        raise ValueError("이 모델은 재고에 있는 기기마다 광고가 이미 있습니다.")
+    return create_ad(model, shop)
+
+
+def create_ad(model, shop=SHOP_ID):
+    g = next((x for x in snapshot(shop)["models"] if x["model"] == model), None)
     if not g:
         raise ValueError("지금 재고 목록에 없는 모델입니다. 재고를 새로 불러오세요.")
-    return _insert(model, g)
+    return _insert(model, g, shop=shop)
 
 
-def create_device_ad(lot):
-    snap = snapshot()
+def create_device_ad(lot, shop=SHOP_ID):
+    snap = snapshot(shop)
     d = next((x for x in snap["devices"] if x["lot"] == int(lot)), None)
     if not d:
         raise ValueError("지금 매장 재고에 없는 기기입니다. 재고를 새로 불러오세요.")
-    if any(a["lot"] == d["lot"] for a in list_ads()):
+    if any(d["lot"] in ad_lots(a) for a in list_ads()):
         raise ValueError("이 기기의 광고가 이미 있습니다.")
-    return _insert(d["model"], next((g for g in snap["models"] if g["model"] == d["model"]), None), d)
+    return _insert(d["model"], next((g for g in snap["models"] if g["model"] == d["model"]), None), d, shop=shop)
 
 
-def _next_other():
+def _next_other(shop=SHOP_ID):
     """다음에 광고할 맥북·태블릿·워치. 덜 광고한 종류 먼저(맥북 → 태블릿 → 워치), 그 안에서 가격 있는 것, 재고 많은 순."""
-    ads, others = list_ads(), snapshot()["others"]
-    used, order = {a["lot"] for a in ads if a["lot"]}, [k for k, _ in KINDS]
+    ads, others = list_ads(), snapshot(shop)["others"]
+    used, order = {x for a in ads for x in ad_lots(a)}, [k for k, _ in KINDS]
+    ads = [a for a in ads if a["shop"] == shop]
     kinds, models, qty = [kind_of(a["model"]) for a in ads], [a["model"] for a in ads], [d["model"] for d in others]
     free = [d for d in others if d["lot"] not in used]
     if not free:
@@ -370,13 +545,15 @@ def _next_other():
     return d["model"], None, d
 
 
-def _next_phone():
+def _next_phone(shop=SHOP_ID):
     """다음에 광고할 (모델, 묶음, 물건). 광고를 덜 만든 모델 먼저, 그중 재고 많은 순. 사진이 없어도 순서는 그대로."""
-    ads, snap = list_ads(), snapshot()
+    ads, snap = list_ads(), snapshot(shop)
+    used = {x for a in ads for x in ad_lots(a)}
+    ads = [a for a in ads if a["shop"] == shop]
     groups, count, devices = {g["model"]: g for g in snap["models"]}, {}, {}
     for a in ads:
         count[a["model"]] = count.get(a["model"], 0) + 1
-    used, seen = {a["lot"] for a in ads if a["lot"]}, {a["variant"] for a in ads}
+    seen = {a["variant"] for a in ads if not a["multi"]}
     for d in snap["devices"]:
         if kind_of(d["model"]):
             continue
@@ -391,39 +568,54 @@ def _next_phone():
     return None
 
 
-def generate(count):
+def generate(count, shop=SHOP_ID):
     """초안을 count개 만들고 계정을 하나씩 나눠 준다. MIX_FROM개 이상이면 하나는 맥북·태블릿·워치. 물건이 모자라면 있는 만큼만."""
-    count, today, made = max(1, min(MAX_BATCH, count)), datetime.now().strftime("%Y-%m-%d"), []
-    accounts = [a["id"] for a in market.list_accounts() if a["health"] != "blocked"]
-    mixed = sum(bool(kind_of(a["model"])) for a in list_ads())
-    other_at = count - 1 - mixed % count if count >= MIX_FROM else -1      # 늘 같은 계정이 맡지 않게 돌아간다
+    count, today, made, accounts = max(1, min(MAX_BATCH, count)), datetime.now().strftime("%Y-%m-%d"), [], _accounts()
+    other_at = _other_at(count, [a for a in list_ads() if a["shop"] == shop])
     for i in range(count):
         first, second = (_next_other, _next_phone) if i == other_at else (_next_phone, _next_other)
-        nxt = first() or second()
+        nxt = first(shop) or second(shop)
         if not nxt:
             break
-        made.append(_insert(*nxt, today, accounts[i % len(accounts)] if accounts else None))
+        made.append(_insert(*nxt, today, accounts[i % len(accounts)] if accounts else None, shop))
     return made
+
+
+def ad_lots(a):
+    """이 광고에 사진을 쓰는 Odoo 기기들."""
+    return [a["lot"]] if a["lot"] else a["lots"]
 
 
 def list_ads():
     """광고 + 사진 + 지금 재고와의 차이(stock: 남은 수량, now: 지금 가격)."""
-    snap = snapshot()
-    live = {i["id"]: i for g in snap["models"] for i in g["items"]}
-    lots, dev = set(snap["lots"]), {d["lot"]: d["price"] for d in snap["devices"] + snap["others"] if d["price"]}
-    names = {a["id"]: a["name"] for a in market.list_accounts()}
+    names, stock = {a["id"]: a["name"] for a in market.list_accounts()}, {n: _live(snapshot(n)) for n in SHOPS}
     with _db() as c:
         ads = [dict(r) for r in c.execute("SELECT * FROM fb_ads ORDER BY id DESC")]
         for a in ads:
+            live, lots, dev, series, now = stock.get(a["shop"]) or stock[SHOP_ID]
             a["photos"] = [dict(r) for r in c.execute("SELECT id, file, src FROM fb_photos WHERE ad_id=? ORDER BY id", (a["id"],))]
             a["todo"] = json.loads(a["todo"] or "[]")
+            a["multi"], a["lots"], a["moved"] = json.loads(a["multi"] or "null"), json.loads(a["lots"] or "[]"), []
+            a["noted_lots"] = json.loads(a["noted_lots"] or "[]")
             v = live.get(a["variant"])
-            if a["lot"]:
+            if a["multi"]:
+                old = a["multi"]["prices"]
+                a["stock"] = series.get(a["multi"]["series"], {"qty": 0})["qty"]
+                a["now"] = a["price"]
+                a["moved"] = [f"{m} {_money(now[m]) if now.get(m) else '품절'}" for m in old if now.get(m, 0) != old[m]]
+            elif a["lot"]:
                 a["stock"], a["now"] = (1, dev.get(a["lot"], a["price"])) if a["lot"] in lots else (0, None)
             else:
                 a["stock"], a["now"] = (v["qty"], v["price"] or a["price"]) if v else (0, None)
             a["account"] = names.get(a["account_id"], "")
     return ads
+
+
+def _live(snap):
+    live = {i["id"]: i for g in snap["models"] for i in g["items"]}
+    lots, dev = set(snap["lots"]), {d["lot"]: d["price"] for d in snap["devices"] + snap["others"] + snap["noted"] if d["price"]}
+    now = {g["model"]: next((i["price"] for i in g["items"] if i["price"]), 0) for g in snap["models"]}
+    return live, lots, dev, {s["series"]: s for s in series_list(snap)}, now
 
 
 def get_ad(ad_id):
@@ -446,7 +638,7 @@ def mark_posted(ad_id, on=True):
             raise ValueError("가격이 없습니다. 실제 판매가를 넣고 저장하세요.")
         if not a["account"]:
             raise ValueError("어느 계정에 올렸는지 고르고 저장하세요.")
-        same = [x for x in list_ads() if x["id"] != a["id"] and x["posted_at"] and x["variant"] == a["variant"]]
+        same = [x for x in list_ads() if x["id"] != a["id"] and x["posted_at"] and x["variant"] == a["variant"] and x["shop"] == a["shop"] and not x["multi"] and not a["multi"]]
         if a["lot"]:        # 기기 하나를 정한 광고는 그 기기로만 비교
             same = [x for x in same if x["lot"] == a["lot"]]
         twin = same[0] if same and (a["lot"] or a["stock"] < 2) else None
@@ -458,7 +650,7 @@ def mark_posted(ad_id, on=True):
 
 def odoo_photos_used(a):
     """이 광고에 쓴 Odoo 사진 번호들. 출처를 기록하기 전(1.7.2까지)에 넣은 사진은 None."""
-    return [p["src"] for p in a["photos"] if p["src"] != 0] if a["lot"] else []
+    return [p["src"] for p in a["photos"] if p["src"] != 0] if ad_lots(a) else []
 
 
 def note_odoo(ad_id):
@@ -466,18 +658,29 @@ def note_odoo(ad_id):
     지금 상태와 이미 맞으면 아무것도 하지 않는다. → 새로 적었으면 True"""
     a = get_ad(ad_id)
     used, on = odoo_photos_used(a), bool(a["posted_at"])
-    if on == bool(a["noted_at"]) or (on and not used):
+    if (on and (a["noted_at"] or not used)) or (not on and not (a["noted_at"] or a["noted_lots"])):
         return False
     gw = gateway()
     if not gw:
         return False
     if on:
         ids = [x for x in used if x]
-        names = [x["name"] for x in gw.search_read("ir.attachment", [("id", "in", ids)], ["name"], order="id", limit=50)] if ids else []
-        text = f"Facebook에 사용함 ({a['posted_at'][:10]}): 사진 {len(used)}장" + (f" - {', '.join(names)}" if names else "")
+        rows = gw.search_read("ir.attachment", [("id", "in", ids)], ["name", "res_id"], order="id", limit=50) if ids else []
+        texts = {}
+        for lot in [a["lot"]] if a["lot"] else [x for x in a["lots"] if any(r["res_id"] == x for r in rows)]:
+            names = [r["name"] for r in rows if a["lot"] or r["res_id"] == lot]
+            n = len(used) if a["lot"] else len(names)
+            texts[lot] = f"Facebook에 사용함 ({a['posted_at'][:10]}): 사진 {n}장" + (f" - {', '.join(names)}" if names else "")
     else:
-        text = f"Facebook 사용 표시 취소함 ({market._now()[:10]})"
-    gw.call("stock.lot", "message_post", ids=[a["lot"]], body=text)
+        texts = dict.fromkeys(a["noted_lots"] or ad_lots(a), f"Facebook 사용 표시 취소함 ({market._now()[:10]})")
+    state = set(a["noted_lots"]) if on else set(texts)
+    for lot, text in texts.items():         # 기기 여럿에 적다가 끊기면 다음에 남은 것만 적는다
+        if (lot in state) == on:
+            continue
+        gw.call("stock.lot", "message_post", ids=[lot], body=text)
+        state ^= {lot}
+        with store._lock, _db() as c:
+            c.execute("UPDATE fb_ads SET noted_lots=? WHERE id=?", (json.dumps(sorted(state)), ad_id))
     with store._lock, _db() as c:
         c.execute("UPDATE fb_ads SET noted_at=? WHERE id=?", (market._now() if on else "", ad_id))
     return True
@@ -497,13 +700,27 @@ def delete_ad(ad_id):
     shutil.rmtree(photo_dir(a["id"]), ignore_errors=True)
 
 
-def footer():
-    return store.load_settings().get("ads_footer", FOOTER)
+def _footer_key(shop):
+    return "ads_footer" if shop == SHOP_ID else f"ads_footer_{shop}"
 
 
-def save_footer(text):
+def default_footer(shop=SHOP_ID):
+    return ad_text.FOOTERS[0].format(p=SHOPS[shop][1])
+
+
+def footer(shop=SHOP_ID):
+    return store.load_settings().get(_footer_key(shop), default_footer(shop))
+
+
+def _foot(shop):
+    """글을 쓸 때 넣을 문구. 고치지 않았으면 None (기본 문구 여러 가지를 돌려 쓴다)."""
+    f = footer(shop)
+    return None if f.strip() == default_footer(shop) else f
+
+
+def save_footer(text, shop=SHOP_ID):
     s = store.load_settings()
-    s["ads_footer"] = text
+    s[_footer_key(shop)] = text
     store.save_settings(s)
 
 
@@ -540,13 +757,19 @@ def add_photo(ad_id, data_b64, look, src=0):
     return pid
 
 
+class PhotoUsed(Exception):
+    """메모에 이미 광고에 썼다고 나온 기기의 사진."""
+
+
 def odoo_photo(ad_id, att_id):
-    """이 광고 기기의 Odoo 사진 한 장 (아직 안 넣은 것만)."""
+    """이 광고 기기의 Odoo 사진 한 장 (아직 안 넣은 것만). 초안을 만든 뒤에 다른 사람이 썼을 수 있어 메모를 다시 본다."""
     a = get_ad(ad_id)
     gw = gateway()
     if not a or not gw or int(att_id) not in a["todo"]:
         return b""
-    rows = gw.search_read("ir.attachment", [("id", "=", int(att_id)), ("res_model", "=", "stock.lot"), ("res_id", "=", a["lot"])], ["datas"], limit=1)
+    rows = gw.search_read("ir.attachment", [("id", "=", int(att_id)), ("res_model", "=", "stock.lot"), ("res_id", "in", ad_lots(a))], ["datas", "res_id"], limit=1)
+    if rows and noted_lots(gw, [rows[0]["res_id"]]):
+        raise PhotoUsed()
     return base64.b64decode(rows[0]["datas"]) if rows and rows[0]["datas"] else b""
 
 
@@ -589,6 +812,9 @@ def save_photos(ad_id):
     data = [d for d in (photo_bytes(p["id"]) for p in a["photos"]) if d]
     if not data:
         raise ValueError("저장할 사진이 없습니다.")
+    if phone.ON:
+        phone.save_images(f"ad{a['id']}-", data)
+        return "", len(data)
     name = re.sub(r"[^\w .()+-]", "", a["model"]).strip(" .")
     path = os.path.join(downloads_dir(), "PhoneExchange 광고", f"{a['id']} {name}")
     try:
@@ -606,6 +832,8 @@ def save_photos(ad_id):
 
 
 def open_folder(path):
+    if phone.ON:
+        return
     if sys.platform == "win32":
         os.startfile(path)      # noqa
     else:

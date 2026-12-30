@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, quote, urlencode
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from . import engine, store, updater, vendor_sites
+from . import engine, phone, store, updater, vendor_sites
 from .version import VERSION
 
 _log = logging.getLogger("reorder")
@@ -168,7 +168,7 @@ td.stc{white-space:normal}td.stc button.mini{margin:0 0 0 4px}
 .list b{display:block;font-size:13px}.list small{display:block}.list .tm{margin-left:auto;white-space:nowrap;font-size:11px;color:var(--sub)}
 .bar{height:7px;background:#f0f1f7;border-radius:5px;overflow:hidden;margin-top:5px}.bar i{display:block;height:100%;border-radius:5px;background:var(--brand)}
 .empty{color:var(--sub);text-align:center;padding:24px 0}
-"""
+""" + phone.CSS
 
 
 def esc(v):
@@ -293,7 +293,7 @@ def view_dashboard(q):
         f'<span class="tm">{esc((n["created_at"] or "")[5:16])}</span></li>' for n in notes) or '<li class="empty">알림이 없습니다</li>'
 
     auto = s.get("pawnit_auto")
-    nxt = f'매일 {int(s.get("pawnit_hour") or 10)}:00 자동 실행' if auto else "자동 실행 꺼짐"
+    nxt = f'매일 {int(s.get("pawnit_hour") or 10)}:00 자동 실행' if auto else "자동 실행은 컴퓨터에서만" if phone.ON else "자동 실행 꺼짐"
     rsites = ", ".join(s.get("pawnit_receipt_sites") or []) or "전체"
     rec = f"Receipt 자동 ({esc(rsites)})" if s.get("pawnit_receipt") else "Receipt는 직접"
     last = f'마지막 실행 {esc((prun or {}).get("started_at") or "-")[5:16]}' if prun else "아직 실행 기록 없음"
@@ -352,7 +352,7 @@ def page(title, body, active="", flash=None, flash_err=False):
         fl += (f'<div id="nbar">🔔 <b>{esc(n["title"])}</b> {esc(n["body"])}{more}'
                f'<a class="btn sm" href="{esc(n["link"] or "/notifications")}">보기</a>'
                f'<a class="btn ghost sm" href="/notifications">모든 알림</a></div>')
-    return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
+    return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title)} · Phone Exchange</title><link rel="icon" href="/icon.png?v={VERSION}"><style>{CSS}</style></head><body>
 <aside class="side"><a class="brand" href="/"><img src="/icon.png?v={VERSION}" alt=""><span>Phone Exchange<small>Stock · Pawnit</small></span></a>
 <nav>{nav}</nav><div class="sidefoot"><span class="ver">v{VERSION}</span>{quit_btn}</div></aside>
@@ -362,6 +362,11 @@ def page(title, body, active="", flash=None, flash_err=False):
 <div id="loading"><div class="box"><div class="spin"></div><b id="loading-msg">처리 중입니다…</b>
 <small>창을 닫지 말고 잠시 기다려 주세요.</small></div></div><div id="toast"></div>
 <script>
+// 안드로이드 앱 화면에서는 복사를 앱이 대신 한다
+if(window.Phone&&Phone.copy)Object.defineProperty(navigator,'clipboard',{{value:{{writeText:async t=>Phone.copy(String(t))}},configurable:true}});
+{{const on=document.querySelector('aside nav a.on');if(on&&innerWidth<=760)on.parentNode.scrollLeft=on.offsetLeft-innerWidth/2+30;}}
+if(innerWidth<=760)document.querySelectorAll('main table').forEach(t=>{{const h=[...t.querySelectorAll('thead th')].map(x=>x.textContent.trim());if(h.length<5)return;
+  t.classList.add('stack');t.querySelectorAll('tbody tr').forEach(r=>[...r.cells].forEach((c,i)=>{{if(c.colSpan>1)c.classList.add('wide');else if(i&&h[i]&&c.textContent.trim())c.dataset.t=h[i];}}));}});
 document.querySelectorAll('form[data-loading]').forEach(f=>f.addEventListener('submit',e=>{{
   const b=e.submitter; const msg=(b&&b.dataset.loading)||f.dataset.loading;
   document.getElementById('loading-msg').textContent=msg; document.getElementById('loading').style.display='flex';
@@ -1126,7 +1131,7 @@ def view_settings(q):
         <span class="hint">(주문 수량 그대로 각 매장 창고에 입고 처리. 끄면 아래 설정대로)</span></label>
       <label><input type="checkbox" name="auto_confirm" {'checked' if s.get('auto_confirm') else ''}> 발주서 자동 확정 (입고는 안 함)
         <span class="hint">(끄면 RFQ 초안까지만 만들고 담당자가 확정)</span></label>
-      <p class="hint">자동 실행은 이 앱이 켜져 있는 동안만 동작합니다.</p>
+      <p class="hint">{"<b>폰에서는 자동 실행을 하지 않습니다.</b> 컴퓨터와 겹치지 않게 직접 누를 때만 처리합니다." if phone.ON else "자동 실행은 이 앱이 켜져 있는 동안만 동작합니다."}</p>
     </div>
     <div class="card" id="pawnit"><h2>5. 포닛 입고</h2>
       <label>처리할 지점 <span class="hint">(선택한 지점만 읽고 처리합니다. 하나도 안 고르면 전체)</span></label>
@@ -1445,6 +1450,9 @@ def app(environ, start):
     if host not in ALLOWED_HOSTS:
         start("403 Forbidden", [("Content-Type", "text/plain; charset=utf-8")])
         return ["localhost로 접속하세요.".encode()]
+    if not phone.allowed(environ):
+        start("403 Forbidden", [("Content-Type", "text/plain; charset=utf-8")])
+        return ["Phone Exchange 앱에서 여세요.".encode()]
     method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO", "/")
     q = {k: v[0] for k, v in parse_qs(environ.get("QUERY_STRING", "")).items()}
     try:

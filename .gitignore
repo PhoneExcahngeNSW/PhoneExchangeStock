@@ -6,3 +6,10 @@ dist/
 release/
 .DS_Store
 packaging/icon.iconset/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/python/
+android/local.properties
+*.jks
+*.keystore

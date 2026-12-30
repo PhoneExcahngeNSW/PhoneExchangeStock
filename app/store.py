@@ -104,6 +104,8 @@ def load_settings():
             pass
     if os.environ.get("ODOO_API_KEY"):
         s["api_key"] = os.environ["ODOO_API_KEY"]
+    if os.environ.get("REORDER_PHONE") == "1":       # 컴퓨터와 폰이 같은 일을 두 번 하지 않게
+        s.update({"pawnit_auto": False, "schedule_enabled": False})
     return s
 
 

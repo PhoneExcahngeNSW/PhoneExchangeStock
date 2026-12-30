@@ -187,6 +187,16 @@ class OdooGateway:
         rows = self.search_read("uom.uom", [("id", "in", list(uom_ids))], ["name", "factor"])
         return {r["id"]: r for r in rows}
 
+    def app_orders(self, since):
+        """since(YYYY-MM-DD) 뒤에 이 앱(어느 컴퓨터·폰이든)이 만든 발주. 취소한 것은 뺀다. → [(발주 번호, origin, {제품 id})]"""
+        pos = self.search_read("purchase.order", [("origin", "=like", PO_ORIGIN + " %"), ("state", "!=", "cancel"),
+                                                  ("create_date", ">=", since)], ["name", "origin"])
+        out = {p["id"]: (p["name"], p["origin"], set()) for p in pos}
+        for l in self.search_read("purchase.order.line", [("order_id", "in", list(out)), ("product_id", "!=", False)],
+                                  ["order_id", "product_id"]) if out else []:
+            out[l["order_id"][0]][2].add(l["product_id"][0])
+        return list(out.values())
+
     # ------------------------------------------------------------------
     # 쓰기 (발주)
     # ------------------------------------------------------------------

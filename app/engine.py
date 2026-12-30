@@ -2,6 +2,7 @@
 import json
 import logging
 import math
+import re
 import threading
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
@@ -225,7 +226,7 @@ def lookup(gw, settings, date_from, date_to, shop_ids=None, run_id=None):
         pids = [pid for (sid, pid) in usage if sid == s["id"]]
         stock[s["id"]] = gw.get_stock_at(pids, s["roots"]) if pids else {}
 
-    lines = []
+    lines, elsewhere = [], None
     for (shop_id, pid), u in usage.items():
         p = products.get(pid)
         if not p:
@@ -264,9 +265,11 @@ def lookup(gw, settings, date_from, date_to, shop_ids=None, run_id=None):
         if line["state"] == "draft":
             dup = store.find_ordered_overlap(shop_id, pid, date_from.isoformat(),
                                              date_to.isoformat(), exclude_run=run_id)
-            if dup:
-                line["state"] = "already"
-                line["note"] = f"{dup['po_name']} ({dup['date_from']}~{dup['date_to']})에서 이미 발주"
+            elsewhere = elsewhere or _elsewhere(gw, date_from.isoformat())
+            note = (f"{dup['po_name']} ({dup['date_from']}~{dup['date_to']})에서 이미 발주" if dup
+                    else elsewhere(shop["name"], pid, date_from.isoformat(), date_to.isoformat()))
+            if note:
+                line["state"], line["note"] = "already", note
         lines.append(line)
     return lines
 
@@ -334,18 +337,37 @@ def undo_oos(oos_id):
     return rows[0] if rows else None
 
 
+def _elsewhere(gw, date_from):
+    """다른 컴퓨터나 폰의 이 앱이 이미 발주한 것을 Odoo에서 찾는다.
+    → 함수(매장, 제품, 시작, 끝): 겹치는 발주의 설명 또는 ''"""
+    rows = []
+    since = (date.fromisoformat(date_from) - timedelta(days=2)).isoformat()      # Odoo의 만든 날은 세계 표준시
+    for name, origin, products in gw.app_orders(since):
+        m = re.fullmatch(re.escape(PO_ORIGIN) + r" (.+) (\d{4}-\d\d-\d\d)~(\d{4}-\d\d-\d\d)", origin or "")
+        if m:
+            rows.append((name, *m.groups(), products))
+
+    def find(shop, product, start, end):
+        return next((f"{n} ({a}~{b})에서 이미 발주" for n, s, a, b, p in rows if s == shop and product in p and a <= end and b >= start), "")
+    return find
+
+
 def create_orders(line_ids, qty_overrides, auto_confirm=False, receive=False):
     """선택한 라인을 (매장, 공급업체)별 새 RFQ로 만든다. receive=True면 바로 확정하고 입고까지.
     반환: ([(po_name, url, vendor, shop, 입고 결과)], [건너뛴 사유·문제])"""
     settings = store.load_settings()
     gw = make_gateway(settings)
     groups, skipped = defaultdict(list), []
-    for l in store.get_lines_by_ids(line_ids):
+    lines = store.get_lines_by_ids(line_ids)
+    # Odoo에서 확인하지 못하면 여기서 오류로 멈춘다 (모르고 두 번 발주하는 것보다 낫다)
+    elsewhere = _elsewhere(gw, min(l["date_from"] for l in lines)) if lines else None
+    for l in lines:
         if l["state"] != "draft" or not l["vendor_id"]:
             continue
         dup = store.find_ordered_overlap(l["shop_id"], l["product_id"], l["date_from"], l["date_to"])
-        if dup:
-            note = f"{dup['po_name']} ({dup['date_from']}~{dup['date_to']})에서 이미 발주"
+        note = (f"{dup['po_name']} ({dup['date_from']}~{dup['date_to']})에서 이미 발주" if dup
+                else elsewhere(l["shop_name"], l["product_id"], l["date_from"], l["date_to"]))
+        if note:
             store.mark_already(l["id"], note)
             skipped.append(f"{l['shop_name']} {l['product_name']}: {note}")
             continue

@@ -421,6 +421,69 @@ class TestPawnitMatch(unittest.TestCase):
             self.assertEqual((updater.notice(), len(calls)), ({}, 3))
         store.save_settings(dict(store.DEFAULT_SETTINGS))
 
+    def test_order_made_on_another_device(self):
+        fresh()
+        s = store.load_settings()
+        s.update(demo_mode=True)
+        store.save_settings(s)
+        run = engine.run_lookup(YDAY - timedelta(days=6), YDAY)
+        old = [l["id"] for l in store.get_lines(run) if l["state"] == "draft"]
+        same = engine.run_lookup(YDAY - timedelta(days=6), YDAY)              # 다른 기기에서 먼저 조회해 둔 화면
+        late = [l["id"] for l in store.get_lines(same) if l["state"] == "draft"]
+        made, _ = engine.create_orders(old[:3], {})
+        self.assertTrue(made)
+        with store._lock, store._db() as c:                                  # 이 기기에는 발주 기록이 없는 상태
+            c.execute("UPDATE lines SET state='draft', po_id=NULL, po_name=NULL WHERE state='ordered'")
+        again, skipped = engine.create_orders(late[:3], {})
+        self.assertEqual((again, len(skipped)), ([], 3))
+        new = engine.run_lookup(YDAY - timedelta(days=6), YDAY)
+        self.assertEqual(sum(l["state"] == "already" for l in store.get_lines(new)), 3)
+        clear = engine.run_lookup(YDAY - timedelta(days=30), YDAY - timedelta(days=20))      # 다른 기간은 그대로
+        self.assertFalse([l for l in store.get_lines(clear) if l["state"] == "already"])
+
+    def test_phone(self):
+        from unittest import mock
+        from app import market, phone, secretbox, server
+
+        class Bridge:
+            def __init__(self):
+                self.log = []
+
+            def encrypt(self, b):
+                return bytes(x ^ 90 for x in b)
+            decrypt = encrypt
+
+            def __getattr__(self, name):
+                return lambda *a: self.log.append((name, *a))
+        b = Bridge()
+
+        def get(cookie, path="/market"):
+            out = []
+            body = b"".join(server.app({"HTTP_HOST": "127.0.0.1:1", "REQUEST_METHOD": "GET", "PATH_INFO": path, "HTTP_COOKIE": cookie},
+                                       lambda st, h: out.append(st)))
+            return out[0][:3], body.decode()
+        with mock.patch.object(phone, "ON", True), mock.patch.object(phone, "bridge", b), mock.patch.dict(os.environ, REORDER_PHONE="1"):
+            good = f"a=b; {phone.COOKIE}={phone.TOKEN}"
+            for bad in ("", f"{phone.COOKIE}=", f"{phone.COOKIE}={phone.TOKEN}x", f"x={phone.TOKEN}"):       # 다른 앱이 열어도 못 본다
+                self.assertEqual(get(bad)[0], "403")
+            self.assertEqual(get("", "/health")[0], "403")
+            self.assertEqual(get(good)[0], "200")
+            ref = secretbox.save("비밀")
+            self.assertTrue(ref.startswith("and:") and "비밀" not in ref)
+            self.assertEqual(secretbox.load(ref), "비밀")
+            with self.assertRaises(secretbox.SecretError):
+                secretbox.load("mac:1")
+            acc = market.save_account(None, "x", "", "", "")
+            market.open_browser(acc, "create")
+            self.assertEqual(b.log, [("openUrl", market.LINKS["create"][1])])
+            phone.save_images("ad1-", [b"1", b"2"])
+            self.assertEqual(b.log[1:], [("clearImages", "ad1-"), ("saveImage", "ad1-1.jpg", b"1"), ("saveImage", "ad1-2.jpg", b"2")])
+            store.save_settings({**store.load_settings(), "pawnit_auto": True, "schedule_enabled": True})
+            s = store.load_settings()
+            self.assertFalse(s["pawnit_auto"] or s["schedule_enabled"])
+            self.assertIn("폰에서는 자동 실행을 하지 않습니다", get(good, "/settings")[1])
+        self.assertEqual(get("")[0], "200")                        # 컴퓨터는 그대로
+
     def test_repo_url_cleanup(self):
         from app import updater
         for v in ("https://github.com/A/B/releases/tag/v1.0.1", "A/B", "github.com/A/B.git", " https://github.com/A/B/ "):
@@ -566,7 +629,13 @@ class AdsTests(unittest.TestCase):
 
     class Odoo:
         """기기 셋: 하나는 예약됨, 하나는 F등급."""
+        notes, msgs = {}, []            # 설명 칸 {lot: 글}, 메모 기록 [(lot, 글)]
+
         def search_read(self, model, domain, fields, order=None, limit=None):
+            if model == "stock.lot":
+                return [{"id": k, "note": v} for k, v in self.notes.items() if k in domain[0][2]]
+            if model == "mail.message":
+                return [{"res_id": k, "body": v} for k, v in self.msgs if k in domain[1][2]]
             if model == "stock.quant":
                 return [{"product_id": [i, n], "lot_id": [lot, f"35000000{lot}"], "reserved_quantity": r} for i, n, lot, r in (
                     (1, "[A] iPhone 13 Mini (128GB, Starlight, D)", 1001, 0), (7, "[B] Apple Watch Ultra 3 (Black, B)", 1002, 0),
@@ -591,6 +660,177 @@ class AdsTests(unittest.TestCase):
             self.assertEqual(A.check_ad(a["title"], a["body"], a["price"], a["grade"]), [])
         A.todo_done(ads[0]["id"], 50)
         self.assertEqual(A.get_ad(ads[0]["id"])["todo"], [51])
+
+    def test_used_photos_are_not_fetched(self):
+        from unittest import mock
+        A, gw = self.A, self.Odoo()
+        for text, want in (("<p>Facebook에 사용함 (2026-12-30): 사진 3장 - a.jpg</p>", True), ("사진 사용함", True), ("photos used on FB", True), ("페북에 썼음", True),
+                           ("Facebook 사용 표시 취소함 (2026-12-30)", False), ("사진 아직 사용 안함", False), ("정품액정 및 카메라 부품 사용", None),
+                           ("부품용 사용 후 폐기<br>사진 찍음", None), ("used phone", None), (False, None)):
+            self.assertIs(A.says_used(text), want, text)
+        gw.notes, gw.msgs = {}, []
+        A.refresh(gw)
+        ad = A.create_device_ad(1001)
+        with mock.patch.object(A, "gateway", lambda: gw), mock.patch.object(gw, "search_read", wraps=gw.search_read) as sr:
+            gw.msgs = [(1001, "Facebook에 사용함"), (1002, "Facebook에 사용함"), (1002, "Facebook 사용 표시 취소함")]
+            real = sr._mock_wraps
+            sr.side_effect = lambda m, d, f, **k: [{"datas": "QUJD", "res_id": 1001}] if "datas" in f else real(m, d, f, **k)
+            with self.assertRaises(A.PhotoUsed):                    # 초안을 만든 뒤에 다른 사람이 쓴 경우
+                A.odoo_photo(ad, 50)
+            gw.msgs = []
+            self.assertEqual(A.odoo_photo(ad, 50), b"ABC")
+        gw.msgs = [(1001, "Facebook에 사용함"), (1002, "Facebook에 사용함"), (1002, "Facebook 사용 표시 취소함")]
+        snap = A.refresh(gw)
+        self.assertEqual(([d["lot"] for d in snap["devices"]], [d["lot"] for d in snap["noted"]]), ([1002], [1001]))
+        A.rewrite(ad)                                                # 이미 만든 초안은 계속 쓸 수 있다
+        gw.msgs, gw.notes = [], {1002: "<p>TESTED</p><p>사진 사용함</p>"}
+        snap = A.refresh(gw)
+        self.assertEqual([d["lot"] for d in snap["devices"]], [1001])
+        self.assertEqual([(d["lot"], d["photos"]) for d in snap["others"]], [(1002, [])])      # 워치는 남기되 사진 없이
+
+    def multi_stock(self, **kw):
+        A, snap = self.A, self.A.snapshot()
+        prices = {"iPhone 14 Pro Max": 799, "iPhone 14 Pro": 749, "iPhone 14 Plus": 559, "iPhone 14": 579, "iPhone 13 Mini": 419, "iPhone 15": 0,
+                  "iPhone 15 Pro": 839, "Galaxy Z Flip6": 579, "Galaxy Z Flip5 5G": 619, **kw}
+        snap["models"] = [{"model": m, "qty": 2, "skipped": 0, "items": [
+            {"id": m, "model": m, "storage": "128GB", "color": "Black", "grade": "C", "price": p, "qty": 2}]} for m, p in prices.items() if p is not None]
+        snap["devices"] = [{"lot": 1001 + i, "tail": f"100{i}", "id": m, "model": m, "storage": "128GB", "color": "Black", "grade": "C", "price": prices[m],
+                            "qty": 1, "photos": list(range(50 + i * 20, 50 + i * 20 + 8))} for i, m in enumerate(("iPhone 14", "iPhone 14 Pro"))]
+        snap["lots"] = [1001, 1002]
+        with open(A._snap(), "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        return A.snapshot()
+
+    def test_multi_item_ad(self):
+        A = self.A
+        got = A.series_list(self.multi_stock())
+        self.assertEqual([s["series"] for s in got], ["iPhone 14", "Galaxy Z Flip"])       # 13은 한 모델뿐, 15는 가격 있는 것이 하나뿐
+        self.assertEqual([i["model"] for i in got[0]["items"]], ["iPhone 14", "iPhone 14 Plus", "iPhone 14 Pro", "iPhone 14 Pro Max"])
+        for style in range(400):
+            a = A.write_multi(got[0], style=style, real=True)
+            self.assertEqual(a["price"], 579)                       # 더 싼 Plus가 있어도 기본 모델 가격
+            for word in ("$579", "$559", "$749", "$799", "iPhone 14 Pro Max", "iPhone 14 Plus", "Strathfield", "actual devices"):
+                self.assertIn(word, a["body"])
+            self.assertRegex(a["body"], r"\$579[^\n]* iPhone 14 128GB")
+            self.assertTrue(a["title"].startswith("Apple iPhone 14") and "14 Pro Max" in a["title"], a["title"])
+            self.assertNotRegex(a["title"] + a["body"], r"[{}]|None|\(\)|  |\n\n\n")
+            self.assertEqual(A.check_ad(a["title"], a["body"], a["price"], "C"), [])
+        made = [A.get_ad(i) for i in A.generate_multi(5)]
+        self.assertEqual([a["model"] for a in made], ["iPhone 14 여러 품목", "Galaxy Z Flip 여러 품목"])
+        self.assertEqual((made[0]["lots"], made[0]["todo"]), ([1001, 1002], [50, 51, 52, 53, 54, 70, 71, 72, 73, 74]))
+        self.assertNotIn("actual device", made[1]["body"])
+        self.assertIn("iPhone 14 Plus", made[0]["tags"])
+        with self.assertRaises(ValueError):                         # 사진이 겹치지 않게 그 기기의 단일 광고는 막는다
+            A.create_device_ad(1001)
+        one = A.create_ad("iPhone 14")                              # 단일 품목 광고는 그대로
+        self.assertEqual((A.get_ad(one)["model"], A.get_ad(one)["multi"]), ("iPhone 14", None))
+        A.save_ad(made[0]["id"], "t", "b", 569, None, "")
+        self.multi_stock(**{"iPhone 14 Pro": 729, "iPhone 14 Plus": None})
+        a = A.get_ad(made[0]["id"])
+        self.assertEqual(a["moved"], ["iPhone 14 Plus 품절", "iPhone 14 Pro $729"])
+        A.rewrite(a["id"])
+        a = A.get_ad(a["id"])
+        self.assertEqual((a["price"], a["multi"]["prices"]["iPhone 14 Pro"], "Plus" in a["body"]), (569, 729, False))
+        self.assertIn("$569", a["body"])
+
+    def test_shops(self):
+        from unittest import mock
+        A = self.A
+        self.assertEqual(A.current_shop(), 25)
+        pages = {"/sell/5/29": self.html(), "/api/stock/29": json.dumps({"availableMap": {"2": 5}})}
+        seen = []
+
+        class Odoo(self.Odoo):
+            notes, msgs = {}, []
+
+            def search_read(self, model, domain, fields, order=None, limit=None):
+                if model == "stock.quant":
+                    seen.append(domain[0][2])
+                return super().search_read(model, domain, fields, order, limit)
+        with mock.patch.object(A, "_get", pages.__getitem__):
+            A.refresh(Odoo(), 29)
+        self.assertEqual(seen, [29])
+        A.set_shop(29)
+        self.assertEqual(A.current_shop(), 29)
+        with self.assertRaises(ValueError):
+            A.set_shop(3)
+        self.assertEqual([m["qty"] for m in A.snapshot()["models"]], [4, 1])           # 스트라 재고는 그대로
+        ad = A.get_ad(A.create_ad("iPhone 13 Mini", 29))
+        self.assertEqual((ad["shop"], ad["stock"], ad["price"]), (29, 5, 449))
+        A.save_footer("Come to Melbourne", 29)
+        self.assertIn("Strathfield", A.footer())
+        self.assertTrue(A.get_ad(A.create_ad("iPhone 13 Mini", 29))["body"].endswith("Come to Melbourne"))
+        for shop, (name, place, tags) in A.SHOPS.items():
+            for style in range(200):
+                text = " ".join(str(x) for x in A.write_ad(A.snapshot()["models"][0], style=style, shop=shop).values())
+                self.assertIn(place, text)
+                for other in {"Strathfield", "Sydney", "Melbourne"} - set(place.split()):
+                    self.assertNotIn(other, text)
+            self.assertTrue(set(tags) <= set(A.make_tags("iPhone 14", shop=shop)))
+        self.assertNotIn("Sydney", A.make_tags("iPhone 14", shop=29))
+        for i in (1, 2):                                             # 글을 새로 써도 그 지점 그대로
+            A.rewrite(i)
+            self.assertEqual(A.get_ad(i)["shop"], 29)
+            self.assertNotIn("Strathfield", A.get_ad(i)["body"])
+
+    def test_top_stock_and_mac_in_multi_batch(self):
+        A, snap = self.A, self.multi_stock()
+        dev = lambda lot, model, price: {"lot": lot, "tail": "", "id": f"d{lot}", "model": model, "storage": "256GB", "color": "Silver", "grade": "B",  # noqa: E731
+                                         "price": price, "qty": 1, "photos": []}
+        snap["others"] = [dev(1, "MacBook Air", 0), dev(2, "MacBook Air", 899), dev(3, "MacBook Air", 999), dev(4, "Apple Watch Ultra 3", 1289)]
+        with open(A._snap(), "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        top = A.top_stock(snap)
+        self.assertEqual((top[0]["model"], top[0]["qty"], top[0]["price"], len(top)), ("MacBook Air", 3, 899, 10))
+        self.assertEqual({x["model"]: x["series"] for x in top}["iPhone 14 Pro"], "iPhone 14")
+        self.assertEqual([x["model"] for x in A.top_stock(snap, True)], ["MacBook Air", "Apple Watch Ultra 3"])
+        # 맥북·아이패드·워치는 폰과 같은 목록에 섞여 있어도 묶지 않는다
+        many = {"models": [{"model": m, "qty": 1, "items": [{"id": m, "model": m, "price": 9, "qty": 1}]} for m in (
+            "Apple Watch Ultra 2", "Apple Watch Ultra 3", "Galaxy Watch7", "Galaxy Watch8", "iPad Air 11", "iPad Air 13", "iPad Pro 11", "iPad Pro 13",
+            "MacBook Air 13", "MacBook Air 15", "MacBook Pro 14", "MacBook Pro 16", "Galaxy Tab S9", "Galaxy Tab S9 Ultra")]}
+        self.assertEqual(A.series_list(many), [])
+        kinds = [A.get_ad(i) for i in A.generate_multi(4)]
+        self.assertEqual([bool(a["multi"]) for a in kinds], [True, True, False])        # 시리즈는 둘뿐, 하나는 맥북
+        self.assertEqual((kinds[2]["model"], kinds[2]["price"]), ("MacBook Air", 899))
+        self.assertTrue(all(A.get_ad(i)["multi"] for i in A.generate_multi(2)))
+        self.assertEqual([A.get_ad(A.create_best("MacBook Air"))["lot"] for _ in range(2)], [3, 1])
+        with self.assertRaises(ValueError):
+            A.create_best("MacBook Air")
+
+    def test_multi_note_in_odoo(self):
+        from unittest import mock
+        A, posts = self.A, []
+
+        class Odoo:
+            limit = 1
+
+            def search_read(self, model, domain, fields, order=None, limit=None):
+                return [{"name": f"p{i}.jpg", "res_id": 1001 if i < 60 else 1002} for i in domain[0][2]]
+
+            def call(self, model, method, **kw):
+                if len(posts) >= self.limit:
+                    raise OSError("끊김")
+                posts.append((kw["ids"][0], kw["body"]))
+        gw = Odoo()
+        self.multi_stock()
+        ad = A.create_multi("iPhone 14")
+        a = A.get_ad(ad)
+        A.save_ad(ad, a["title"], a["body"], 579, A.market.save_account(None, "x", "", "", ""))
+        for n, (look, src) in enumerate((("0" * 64, 50), ("f" * 64, 70), ("0f" * 32, 71))):
+            A.add_photo(ad, self.photo(n), look, src)
+        with mock.patch.object(A, "gateway", lambda: gw):
+            A.mark_posted(ad)
+            with self.assertRaises(OSError):                        # 두 번째 기기에서 끊김
+                A.note_odoo(ad)
+            gw.limit = 9
+            self.assertTrue(A.note_odoo(ad))                        # 남은 기기에만 적는다
+            self.assertEqual([p[0] for p in posts], [1001, 1002])
+            self.assertIn("사진 2장 - p70.jpg, p71.jpg", posts[1][1])
+            self.assertFalse(A.note_odoo(ad))
+            A.mark_posted(ad, False)
+            self.assertTrue(A.note_odoo(ad))
+            self.assertEqual(sorted(p[0] for p in posts[2:]), [1001, 1002])
+            self.assertTrue(all("취소" in p[1] for p in posts[2:]))
 
     def test_most_stock_first_even_without_photos(self):
         A = self.A
@@ -710,8 +950,8 @@ class AdsTests(unittest.TestCase):
             down = False
 
             def search_read(self, model, domain, fields, order=None, limit=None):
-                if model == "ir.attachment" and fields == ["name"]:
-                    return [{"name": f"p{i}.jpg"} for i in domain[0][2]]
+                if model == "ir.attachment" and fields == ["name", "res_id"]:
+                    return [{"name": f"p{i}.jpg", "res_id": 1001 + (i - 50) // 2} for i in domain[0][2]]
                 return super().search_read(model, domain, fields, order, limit)
 
             def call(self, model, method, **kw):
@@ -880,6 +1120,95 @@ class SecretBoxTests(unittest.TestCase):
         ref = secretbox.save('p"w 한글')
         self.assertTrue(ref.startswith("win:"))
         self.assertEqual(secretbox.load(ref), 'p"w 한글')
+
+
+class AndroidStartTests(unittest.TestCase):
+    """안드로이드가 켜질 때의 순서(android_main)를 실제처럼 새 프로세스로 돌려 본다. GitHub는 가짜 서버로 대신한다."""
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    RUN = ("import sys,json,urllib.request;sys.path[:0]=sys.argv[2:4];import android_main;android_main.WAIT=float(sys.argv[4]);"
+           "r=android_main.start(sys.argv[1],None);from app import version,build_info;"
+           "q=urllib.request.Request('http://127.0.0.1:%d/' % r[0],headers={'Cookie':r[1]});"
+           "print(json.dumps([version.VERSION,urllib.request.urlopen(q).status]))")
+
+    def release(self, ver, broken=False, delay=0):
+        import hashlib, http.server, io, threading, time, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for d, _, fs in os.walk(os.path.join(self.ROOT, "app")):
+                for f in fs:
+                    if not f.endswith(".pyc"):
+                        full = os.path.join(d, f)
+                        with open(full, "rb") as h:
+                            body = h.read()
+                        if f == "version.py":
+                            body = f'VERSION = "{ver}"\nLAUNCHER_API = 1\n'.encode()
+                        if f == "phone.py" and broken:
+                            body = b"raise RuntimeError('broken')"
+                        z.writestr(os.path.relpath(full, self.ROOT).replace(os.sep, "/"), body)
+        data = buf.getvalue()
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(h):
+                hits.append(h.path)
+                time.sleep(delay)
+                base = f"http://127.0.0.1:{h.server.server_port}/"
+                if h.path.endswith(".zip"):
+                    out = data
+                elif h.path.endswith(".json"):
+                    out = json.dumps({"version": ver, "sha256": hashlib.sha256(data).hexdigest(), "launcher_api": 1}).encode()
+                else:
+                    out = json.dumps({"tag_name": "v" + ver, "assets": [
+                        {"name": f"app-code-{ver}.{x}", "browser_download_url": base + f"c.{x}"} for x in ("zip", "json")]}).encode()
+                h.send_response(200)
+                h.end_headers()
+                try:
+                    h.wfile.write(out)
+                except OSError:
+                    pass
+
+            def log_message(h, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}", hits
+
+    def boot(self, files, api, wait=15):
+        import subprocess
+        os.makedirs(os.path.join(files, "data"), exist_ok=True)
+        cfg = os.path.join(files, "data", "config.json")
+        if not os.path.exists(cfg):
+            with open(cfg, "w") as f:
+                json.dump({"demo_mode": True, "update_repo": "a/b"}, f)
+        r = subprocess.run([sys.executable, "-c", self.RUN, files, self.ROOT, os.path.join(self.ROOT, "android", "python"), str(wait)],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=files,
+                           env={**os.environ, "REORDER_UPDATE_API": api, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_updates_itself_on_start(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as d:
+            api, _ = self.release("99.0.0")
+            self.assertEqual(self.boot(d, api), ["99.0.0", 200])                       # 켜자마자 새 버전
+            self.assertEqual(self.boot(d, "http://127.0.0.1:9"), ["99.0.0", 200])      # 인터넷이 없어도 받아 둔 버전
+            api, _ = self.release("99.0.1")
+            self.assertEqual(self.boot(d, api), ["99.0.1", 200])                       # 다음 버전도
+
+    def test_broken_or_slow_update_still_opens(self):
+        from app.version import VERSION
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as d:
+            api, hits = self.release("99.0.0", broken=True)
+            self.assertEqual(self.boot(d, api), [VERSION, 200])                        # 고장 난 새 버전 → 원래 코드로
+            hits.clear()
+            self.assertEqual(self.boot(d, api), [VERSION, 200])
+            self.assertFalse([h for h in hits if h.endswith(".zip")])                  # 같은 것을 또 받지 않는다
+            api, _ = self.release("99.0.2")
+            self.assertEqual(self.boot(d, api), ["99.0.2", 200])                       # 고친 버전은 받는다
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as d:
+            api, _ = self.release("99.0.0", delay=4)
+            self.assertEqual(self.boot(d, api, wait=1), [VERSION, 200])                # 느리면 기다리지 않는다
 
 
 if __name__ == "__main__":

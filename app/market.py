@@ -11,11 +11,12 @@ import subprocess
 import sys
 from datetime import datetime
 
-from . import secretbox, store, totp
+from . import phone, secretbox, store, totp
 
 HEALTH = {"unknown": "미확인", "ok": "문제 없음", "warn": "경고·제한", "blocked": "로그인 불가·정지"}
 ADS = {"unknown": "미확인", "yes": "가능", "no": "불가"}
 LINKS = {"selling": ("내 판매글", "https://www.facebook.com/marketplace/you/selling"),
+         "inbox": ("메시지", "https://www.facebook.com/marketplace/inbox"),
          "quality": ("광고 가능 여부", "https://www.facebook.com/accountquality"),
          "support": ("문제 알림함", "https://www.facebook.com/support"),
          "create": ("글쓰기", "https://www.facebook.com/marketplace/create/item")}
@@ -258,6 +259,8 @@ def browser_args(account, url, candidates):
 
 
 def open_browser(acc_id, key):
+    if phone.ON:            # 폰의 Facebook 앱(없으면 브라우저). 어느 계정인지는 그 앱에 로그인된 대로
+        return phone.bridge.openUrl(LINKS[key][1])
     from .desktop import _browser_candidates
     args = browser_args(get_account(acc_id), LINKS[key][1], _browser_candidates())
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}

@@ -162,6 +162,9 @@ class DemoGateway:
         return {u: self.uoms[u] for u in uom_ids if u in self.uoms}
 
     # 쓰기 ----------------------------------------------------------------
+    def app_orders(self, since):
+        return [(p["name"], p["origin"], set(p["lines"])) for p in self.pos.values() if p["state"] != "cancel"]
+
     def create_rfq(self, vendor_id, picking_type_id, origin, lines, note=""):
         po = {"id": self.next_po, "name": f"P{self.next_po:05d} (데모)", "vendor_id": vendor_id,
               "picking_type_id": picking_type_id, "origin": origin, "state": "draft",

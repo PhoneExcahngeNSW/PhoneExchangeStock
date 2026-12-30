@@ -7,6 +7,8 @@ import subprocess
 import sys
 import uuid
 
+from . import phone
+
 SERVICE = "PhoneExchange Facebook"
 
 
@@ -47,6 +49,8 @@ def _dpapi(data, protect):
 
 def save(secret, ref=""):
     """비밀번호를 보관하고 DB에 둘 ref를 돌려준다. (ref를 주면 그 항목을 바꿈)"""
+    if phone.ON:
+        return phone.encrypt(secret)
     b64 = base64.b64encode(secret.encode("utf-8")).decode("ascii")
     if sys.platform == "darwin":
         key = ref[4:] if ref.startswith("mac:") else uuid.uuid4().hex
@@ -64,6 +68,11 @@ def save(secret, ref=""):
 def load(ref):
     if not ref:
         return ""
+    if ref.startswith("and:") and phone.ON:
+        try:
+            return phone.decrypt(ref)
+        except Exception:
+            raise SecretError("폰에 보관한 비밀번호를 풀지 못했습니다. 다시 입력해 주세요.") from None
     if ref.startswith("mac:") and sys.platform == "darwin":
         r = _security(["find-generic-password", "-s", SERVICE, "-a", ref[4:], "-w"])
         if r.returncode:
