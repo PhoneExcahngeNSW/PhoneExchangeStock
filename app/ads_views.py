@@ -53,12 +53,21 @@ def view_ads(q):
     make = f"""<div class="card"><h2>광고 생성 <small>{S.esc(name)}</small></h2>
       <p>누를 때만 만들고, 계정도 하나씩 나눠 줍니다.</p>
       <form method="post" action="/market/ads/generate" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"
-        onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='재고를 읽고 만드는 중…'">{_csrf()}
-      <div style="flex:1 1 100%"><label style="display:block;margin:4px 0"><input type="radio" name="kind" value="one" checked> <b>단일 품목</b>
-        <small>예: 14 Pro Max 하나. 재고 많은 폰부터, {A.MIX_FROM}개 이상이면 하나는 꼭 맥북·아이패드·워치</small></label>
+        id="gen" onsubmit="if(askMac(this))return false;const b=this.querySelector('button');b.disabled=true;b.textContent='재고를 읽고 만드는 중…'">{_csrf()}
+      <input type="hidden" name="mac"><div style="flex:1 1 100%"><label style="display:block;margin:4px 0"><input type="radio" name="kind" value="one" checked> <b>단일 품목</b>
+        <small>예: 14 Pro Max 하나. 재고 많은 폰부터</small></label>
       <label style="display:block;margin:4px 0"><input type="radio" name="kind" value="multi"> <b>여러 품목</b>
-        <small>예: 14, 14 Plus, 14 Pro, 14 Pro Max를 한 글에. 재고 많은 시리즈부터, {A.MIX_FROM}개 이상이면 하나는 맥북·아이패드·워치 단일 광고</small></label></div>
-      <div class="gen">{MV._select('count', {str(i): f'{i}개' for i in range(1, A.MAX_BATCH + 1)}, str(max(1, min(A.MAX_BATCH, len(M.list_accounts())))))}</div><button>광고 생성</button></form></div>"""
+        <small>예: 14, 14 Plus, 14 Pro, 14 Pro Max를 한 글에. 재고 많은 시리즈부터</small></label></div>
+      <div class="gen">{MV._select('count', {str(i): f'{i}개' for i in range(1, A.MAX_BATCH + 1)}, str(max(1, min(A.MAX_BATCH, len(M.list_accounts())))))}</div><button>광고 생성</button></form>
+      <p class="hint">맥북·아이패드·워치는 단일 광고로 나갑니다. 1개면 핸드폰만, 2~{A.MIX_FROM - 1}개면 넣을지 물어보고, {A.MIX_FROM}개 이상이면 하나를 꼭 넣습니다.</p></div>
+      <dialog id="macask" style="border:0;border-radius:16px;padding:24px;max-width:360px;box-shadow:0 20px 60px #0004"><h2 style="margin-top:0">맥북·아이패드·워치도 넣을까요?</h2>
+      <p id="macn"></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" onclick="goMac('1')">하나 넣기</button>
+      <button type="button" class="sec" onclick="goMac('0')">핸드폰만</button><button type="button" class="sec" onclick="macask.close()">취소</button></div></dialog>
+      <script>const macask=document.getElementById('macask'),gen=document.getElementById('gen');
+      function askMac(f){{const n=+f.count.value;if(n<2||n>={A.MIX_FROM}||f.mac.value)return false;
+        document.getElementById('macn').textContent=`${{n}}개 중 하나를 맥북·아이패드·워치 광고로 만들 수 있습니다.`;macask.showModal();return true;}}
+      function goMac(v){{gen.mac.value=v;macask.close();gen.requestSubmit();}}
+      addEventListener('pageshow',()=>{{gen.mac.value='';}});</script>"""
     mine = "".join(f"""<tr><td class="l">{MV._pill('s-ok', '오늘') + ' ' if a['day'] == today else ''}<a href="/market/ad?id={a['id']}"><b>{S.esc(a['title'])}</b></a></td><td>{A._money(a['price']) if a['price'] else "—"}</td>
       <td>{len(a['photos'])}</td><td class="l">{S.esc(A.SHOPS[a['shop']][0])}</td><td class="l">{S.esc(a['account'] or '—')}</td><td class="l">{_state(a)}</td></tr>""" for a in ads)
     drafts = sum(not a["posted_at"] for a in ads)
@@ -234,7 +243,7 @@ def handle_post(path, form, start):
             return S.redirect(start, back, msg=f"{A.SHOPS[shop][0]} 재고를 불러왔습니다. 모델 {len(snap['models'])}개, 실물 사진 있는 기기 {len(snap['devices'])}대")
         if path == "/market/ads/generate":
             A.refresh(A.gateway(), shop)
-            made = (A.generate_multi if g("kind") == "multi" else A.generate)(int(g("count") or 1), shop)
+            made = (A.generate_multi if g("kind") == "multi" else A.generate)(int(g("count") or 1), shop, g("mac") == "1")
             if not made:
                 raise ValueError("새로 광고할 물건이 없습니다. 매장에서 사진을 찍어 Odoo 기기에 올려 주세요.")
             return S.redirect(start, f"/market/ad?id={made[0]}" if len(made) == 1 else back, msg=f"광고 초안 {len(made)}개를 만들었습니다.")

@@ -467,19 +467,20 @@ def _accounts():
     return [a["id"] for a in market.list_accounts() if a["health"] != "blocked"]
 
 
-def _other_at(count, ads):
-    """이번 묶음에서 맥북·태블릿·워치를 넣을 자리. 늘 같은 계정이 맡지 않게 돌아간다. MIX_FROM개보다 적으면 -1."""
-    return count - 1 - sum(bool(kind_of(a["model"])) for a in ads) % count if count >= MIX_FROM else -1
+def _other_at(count, ads, mac=False):
+    """이번 묶음에서 맥북·태블릿·워치를 넣을 자리. 늘 같은 계정이 맡지 않게 돌아간다. 안 넣으면 -1.
+    1개면 늘 폰, MIX_FROM개 이상이면 늘 하나, 그 사이면 사람이 고른 대로(mac)."""
+    return count - 1 - sum(bool(kind_of(a["model"])) for a in ads) % count if count >= MIX_FROM or (mac and count > 1) else -1
 
 
-def generate_multi(count, shop=SHOP_ID):
+def generate_multi(count, shop=SHOP_ID, mac=False):
     """여러 품목 초안을 count개. 한 번에 같은 시리즈를 두 번 만들지 않는다. 덜 광고한 시리즈 먼저, 그중 재고 많은 순.
-    MIX_FROM개 이상이면 하나는 맥북·태블릿·워치 단일 광고로 (기종마다 사양이 달라 묶지 않는다)."""
+    하나는 맥북·태블릿·워치 단일 광고로 넣을 수 있다 (_other_at. 기종마다 사양이 달라 묶지 않는다)."""
     count, today, accounts = max(1, min(MAX_BATCH, count)), datetime.now().strftime("%Y-%m-%d"), _accounts()
     ads = [a for a in list_ads() if a["shop"] == shop]
     done = [a["multi"]["series"] for a in ads if a["multi"]]
     plan = [s["series"] for s in sorted(series_list(snapshot(shop)), key=lambda s: done.count(s["series"]))]
-    at, other = _other_at(count, ads), _next_other(shop)
+    at, other = _other_at(count, ads, mac), _next_other(shop)
     if at >= 0 and other:
         plan.insert(min(at, len(plan)), None)
     made = []
@@ -568,13 +569,13 @@ def _next_phone(shop=SHOP_ID):
     return None
 
 
-def generate(count, shop=SHOP_ID):
-    """초안을 count개 만들고 계정을 하나씩 나눠 준다. MIX_FROM개 이상이면 하나는 맥북·태블릿·워치. 물건이 모자라면 있는 만큼만."""
+def generate(count, shop=SHOP_ID, mac=False):
+    """초안을 count개 만들고 계정을 하나씩 나눠 준다. 맥북·태블릿·워치를 넣는 규칙은 _other_at. 물건이 모자라면 있는 만큼만."""
     count, today, made, accounts = max(1, min(MAX_BATCH, count)), datetime.now().strftime("%Y-%m-%d"), [], _accounts()
-    other_at = _other_at(count, [a for a in list_ads() if a["shop"] == shop])
+    other_at = _other_at(count, [a for a in list_ads() if a["shop"] == shop], mac)
     for i in range(count):
         first, second = (_next_other, _next_phone) if i == other_at else (_next_phone, _next_other)
-        nxt = first(shop) or second(shop)
+        nxt = first(shop) or (second(shop) if other_at >= 0 else None)      # 폰만 만들 때는 폰이 모자라도 맥북으로 채우지 않는다
         if not nxt:
             break
         made.append(_insert(*nxt, today, accounts[i % len(accounts)] if accounts else None, shop))

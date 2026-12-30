@@ -793,6 +793,14 @@ class AdsTests(unittest.TestCase):
         self.assertEqual([bool(a["multi"]) for a in kinds], [True, True, False])        # 시리즈는 둘뿐, 하나는 맥북
         self.assertEqual((kinds[2]["model"], kinds[2]["price"]), ("MacBook Air", 899))
         self.assertTrue(all(A.get_ad(i)["multi"] for i in A.generate_multi(2)))
+        def macs(ids):
+            got = [A.get_ad(i) for i in ids]
+            for a in got:
+                A.delete_ad(a["id"])
+            return len(got), sum(bool(A.kind_of(a["model"])) for a in got)
+        for make in (A.generate, A.generate_multi):                  # (만든 수, 그중 맥북·워치)
+            self.assertEqual([macs(make(n, mac=m)) for n, m in ((1, False), (1, True), (2, False), (2, True))], [(1, 0), (1, 0), (2, 0), (2, 1)])
+        self.assertEqual([macs(A.generate(n, mac=m)) for n, m in ((3, False), (3, True), (4, False))], [(3, 0), (3, 1), (4, 1)])
         self.assertEqual([A.get_ad(A.create_best("MacBook Air"))["lot"] for _ in range(2)], [3, 1])
         with self.assertRaises(ValueError):
             A.create_best("MacBook Air")
