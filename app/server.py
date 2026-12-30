@@ -118,6 +118,8 @@ button:focus-visible,.btn:focus-visible{box-shadow:0 0 0 3px rgba(91,91,240,.25)
 .sm,button.mini{height:26px;font-size:12px;border-radius:8px}
 .lg{height:40px;border-radius:12px}
 .seg{border-color:var(--line);border-radius:10px}.seg a.on{background:var(--brand)}
+#ubar{background:#ecebff;border:1px solid #cfcbff;border-radius:14px;padding:10px 16px;margin-bottom:16px;display:flex;gap:12px;align-items:center}
+#ubar[hidden],#ubar [hidden]{display:none!important}
 .flash{border-radius:12px}#nbar{border-radius:14px;background:#fff8e6;border-color:#f6dfa0}
 input[type=text],input[type=password],input[type=url],input[type=date],input[type=number],select{border-color:#dfe2ee;border-radius:9px}
 table{font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid var(--line)}
@@ -355,7 +357,8 @@ def page(title, body, active="", flash=None, flash_err=False):
 <aside class="side"><a class="brand" href="/"><img src="/icon.png?v={VERSION}" alt=""><span>Phone Exchange<small>Stock · Pawnit</small></span></a>
 <nav>{nav}</nav><div class="sidefoot"><span class="ver">v{VERSION}</span>{quit_btn}</div></aside>
 <div class="shell"><div class="topbar"><h2>{esc(title)}</h2><div class="hright">{mode}</div></div>
-<main>{fl}{body}</main></div>
+<main><div id="ubar" hidden>⬆ <b></b><button type="button" class="sm" onclick="installUpdate()">지금 업데이트</button><a class="btn sm" target="_blank">설치 파일 받기 ↗</a>
+<button type="button" class="sec sm" onclick="laterUpdate()">나중에</button></div>{fl}{body}</main></div>
 <div id="loading"><div class="box"><div class="spin"></div><b id="loading-msg">처리 중입니다…</b>
 <small>창을 닫지 말고 잠시 기다려 주세요.</small></div></div><div id="toast"></div>
 <script>
@@ -369,6 +372,25 @@ document.addEventListener('click',e=>{{const a=e.target.closest('a[data-loading]
 window.addEventListener('pageshow',()=>{{document.getElementById('loading').style.display='none';}});
 function toast(m,err){{const t=document.getElementById('toast');t.textContent=m;t.className=err?'err':'';t.style.display='block';
   clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',3500);}}
+    async function installUpdate(){{
+      document.getElementById('loading-msg').textContent='업데이트를 설치하는 중입니다…';
+      document.getElementById('loading').style.display='flex';
+      const r=await fetch('/update/install',{{method:'POST',body:new URLSearchParams({{csrf:"{CSRF}"}})}}); const j=await r.json();
+      if (!r.ok) {{ document.getElementById('loading').style.display='none'; toast(j.error,true); return; }}
+      document.getElementById('loading-msg').textContent=j.message;
+      const want=j.version; const t0=Date.now();
+      const poll=async()=>{{ try {{ const h=await (await fetch('/health',{{cache:'no-store'}})).json(); if (h.version===want) {{ location.href='/settings?msg='+encodeURIComponent('v'+want+' 으로 업데이트했습니다.'); return; }} }} catch(e){{}}
+        if (Date.now()-t0>60000) {{ document.getElementById('loading-msg').textContent='다시 시작이 늦어지고 있습니다. 앱을 직접 다시 열어 주세요.'; return; }} setTimeout(poll,1000); }};
+      setTimeout(poll,2500);
+    }}
+    // 새 버전 안내: 창을 열 때와 30분마다. '나중에'를 누르면 이 창에서는 같은 버전을 다시 알리지 않는다.
+    async function askUpdate(){{try{{
+      const r=await fetch('/update/notice',{{method:'POST',body:new URLSearchParams({{csrf:"{CSRF}"}})}}); if(!r.ok)return; const j=await r.json(), u=document.getElementById('ubar');
+      if(!j.latest||sessionStorage.getItem('later')===j.latest){{u.hidden=true;return;}}
+      u.dataset.v=j.latest; u.querySelector('b').textContent='새 버전 v'+j.latest+'이 있습니다 (지금 v'+j.current+')';
+      u.querySelector('button').hidden=!j.can_update; const a=u.querySelector('a'); a.hidden=j.can_update; a.href=j.page; u.hidden=false; }}catch(e){{}}}}
+    function laterUpdate(){{const u=document.getElementById('ubar');sessionStorage.setItem('later',u.dataset.v);u.hidden=true;}}
+    askUpdate();setInterval(askUpdate,1800000);
 </script></body></html>"""
 
 
@@ -947,6 +969,8 @@ def update_json(path, form, start):
         start(status, [("Content-Type", "application/json; charset=utf-8")])
         return [json.dumps(data, ensure_ascii=False).encode("utf-8")]
     try:
+        if path == "/update/notice":
+            return reply("200 OK", updater.notice())
         if path == "/update/check":
             return reply("200 OK", updater.check(force=True))
         ver = updater.install()
@@ -1138,7 +1162,7 @@ def update_section(s):
         <input type="text" name="update_repo" value="{esc(s.get('update_repo', ''))}" placeholder="{esc(build_info.REPO) or 'my-account/parts-reorder'}">
         <label>GitHub 토큰 <span class="hint">비공개 저장소일 때만 (Contents 읽기 전용 권한). 저장된 값은 다시 보여주지 않습니다.</span></label>
         <input type="password" name="update_token" value="" placeholder="{'저장됨 — 바꿀 때만 입력' if s.get('update_token') else ''}" autocomplete="off">
-        <label class="row"><input type="checkbox" name="update_auto_check" {'checked' if s.get('update_auto_check', True) else ''}> 새 버전 자동 확인 (12시간마다)</label>
+        <label class="row"><input type="checkbox" name="update_auto_check" {'checked' if s.get('update_auto_check', True) else ''}> 새 버전 자동 확인 (앱 창을 열 때와 12시간마다)</label>
         <div class="toolbar" style="margin-top:10px"><button>💾 업데이트 설정 저장</button></div></form>
     </div>
     <script>
@@ -1150,17 +1174,6 @@ def update_section(s):
       m.innerHTML='<b>새 버전 v'+j.latest+'</b> <small>(지금 v'+j.current+')</small> <a class="btn ghost sm" target="_blank" href="'+j.page+'">변경 내용 ↗</a>';
       if (j.can_update) box.innerHTML='<button type="button" class="okb" onclick="installUpdate()">⬇ 지금 업데이트</button> <small>설정과 이력은 그대로 유지됩니다. 몇 초 뒤 자동으로 다시 열립니다.</small>';
       else box.innerHTML='<small>이번 버전은 새 설치 파일이 필요합니다.</small> <a class="btn sm" target="_blank" href="'+j.page+'">설치 파일 받기 ↗</a>';
-    }}
-    async function installUpdate(){{
-      document.getElementById('loading-msg').textContent='업데이트를 설치하는 중입니다…';
-      document.getElementById('loading').style.display='flex';
-      const r=await fetch('/update/install',{{method:'POST',body:new URLSearchParams({{csrf:"{CSRF}"}})}}); const j=await r.json();
-      if (!r.ok) {{ document.getElementById('loading').style.display='none'; toast(j.error,true); return; }}
-      document.getElementById('loading-msg').textContent=j.message;
-      const want=j.version; const t0=Date.now();
-      const poll=async()=>{{ try {{ const h=await (await fetch('/health',{{cache:'no-store'}})).json(); if (h.version===want) {{ location.href='/settings?msg='+encodeURIComponent('v'+want+' 으로 업데이트했습니다.'); return; }} }} catch(e){{}}
-        if (Date.now()-t0>60000) {{ document.getElementById('loading-msg').textContent='다시 시작이 늦어지고 있습니다. 앱을 직접 다시 열어 주세요.'; return; }} setTimeout(poll,1000); }};
-      setTimeout(poll,2500);
     }}
     </script>"""
 
@@ -1469,7 +1482,7 @@ def app(environ, start):
                 start("200 OK", [("Content-Type", "text/html; charset=utf-8")])
                 return [page("종료", '<div class="card"><h2>앱을 종료했습니다.</h2><p>이 창을 닫아도 됩니다. '
                              '다시 쓰려면 앱 아이콘을 누르세요.</p></div>').encode("utf-8")]
-            if path in ("/update/check", "/update/install"):
+            if path in ("/update/check", "/update/install", "/update/notice"):
                 return update_json(path, form, start)
             res = pawnit_views.handle_post(path, form, start) if path.startswith("/pawnit") else None
             if path.startswith("/market/ad"):

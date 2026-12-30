@@ -99,6 +99,14 @@ def view_ad(q):
     save_btn = f'<p><button type="button" onclick="savePics()">⬇ 사진 {len(a["photos"])}장 모두 저장</button></p>'
     price = f"{a['price']:g}"
     which = f" 이 기기의 IMEI/시리얼 끝 4자리는 <b>{S.esc(a['tail'])}</b>입니다." if a["lot"] else ""
+    on, used = bool(a["posted_at"]), len(A.odoo_photos_used(a))
+    note = ""
+    if on and a["noted_at"]:
+        note = f'<p class="okline">Odoo 기기 메모에 "Facebook에 사용함"이라고 적었습니다. ({S.esc(a["noted_at"])})</p>'
+    elif (on and used) or a["noted_at"]:
+        note = f"""<form method="post" action="/market/ad/note">{hid}<button class="sec sm">{'Odoo에 "Facebook에 사용함" 적기' if on else 'Odoo에 사용 취소 적기'}</button></form>"""
+    elif used:
+        note = '<p class="hint">누르면 Odoo의 이 기기 메모에도 "Facebook에 사용함"이라고 적습니다.</p>'
     done = (f"""<p>{S.esc(a['posted_at'])}에 올린 것으로 표시했습니다. {_state(a)}</p>
       <form method="post" action="/market/ad/unpost">{hid}<button class="sec sm">올림 표시 취소</button></form>""" if a["posted_at"] else
             f"""<form method="post" action="/market/ad/post">{hid}<button>올렸음으로 표시</button></form>""")
@@ -125,7 +133,7 @@ def view_ad(q):
       <p style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="allow" hidden onclick="tagState(1)">Mac 허용하기 (처음 한 번)</button>
       <button type="button" class="sec" onclick="nextTag(this)">다음 태그 복사</button></p>
       <p class="hint">끝날 때까지 키보드와 마우스를 만지지 마세요. 다른 창으로 가면 멈춥니다. 마지막으로 연 광고의 태그가 들어갑니다.</p>
-      <p>Facebook의 상태(Condition) 칸은 <b>{A.FB_COND.get(a['grade'], '')}</b>로 고르세요. 지금 이 물건 재고: <b>{a['stock']}</b>.{which}</p>{done}</div>
+      <p>Facebook의 상태(Condition) 칸은 <b>{A.FB_COND.get(a['grade'], '')}</b>로 고르세요. 지금 이 물건 재고: <b>{a['stock']}</b>.{which}</p>{done}{note}</div>
     <div class="card"><form method="post" action="/market/ad/delete" onsubmit="return confirm('이 광고 초안과 넣은 사진을 앱에서 지웁니다. 되돌릴 수 없습니다. (Facebook 글은 그대로입니다)')">
       {hid}<button class="sec sm">앱에서 광고 삭제</button></form></div>{MV._script()}
     <script>
@@ -185,6 +193,16 @@ def odoo_photo(q, start):
     return [data]
 
 
+def _note(ad, start, back, msg):
+    """Odoo에 적는 것이 실패해도 앱의 올림 표시는 그대로 두고, 다시 적는 버튼을 보여 준다."""
+    try:
+        if A.note_odoo(ad):
+            msg += " Odoo 기기 메모에도 적었습니다."
+    except (OdooError, OSError) as e:
+        return S.redirect(start, back, msg=f"{msg} Odoo에는 적지 못했습니다: {e}".strip(), err=1)
+    return S.redirect(start, back, msg=msg.strip() or "Odoo에 적을 것이 없습니다.")
+
+
 def handle_post(path, form, start):
     def g(k):
         return form.get(k, [""])[0].strip()
@@ -221,7 +239,7 @@ def handle_post(path, form, start):
             try:
                 if g("skip"):
                     return MV._json(start, {"ok": True})
-                A.add_photo(ad, g("data"), g("look"))
+                A.add_photo(ad, g("data"), g("look"), int(g("src")) if g("src").isdigit() else 0)
             finally:
                 if g("src").isdigit():
                     A.todo_done(ad, int(g("src")))
@@ -242,7 +260,9 @@ def handle_post(path, form, start):
             return S.redirect(start, back, msg="저장했습니다.")
         if path in ("/market/ad/post", "/market/ad/unpost"):
             A.mark_posted(ad, path.endswith("/post"))
-            return S.redirect(start, back, msg="표시를 바꿨습니다.")
+            return _note(ad, start, back, "표시를 바꿨습니다.")
+        if path == "/market/ad/note":
+            return _note(ad, start, back, "")
         if path == "/market/ad/delete":
             A.delete_ad(ad)
             typer.HOT.disarm(ad)

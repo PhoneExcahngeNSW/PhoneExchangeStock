@@ -396,6 +396,31 @@ class TestPawnitMatch(unittest.TestCase):
         store.save_settings(s)
         self.assertFalse(store.load_settings()["pawnit_receipt"])     # 한 번 끄면 계속 꺼짐
 
+    def test_update_notice(self):
+        from unittest import mock
+        from app import updater
+        calls, new = [], {"error": None, "newer": True, "current": "1.0.0", "latest": "1.0.1", "can_update": True, "page": "p"}
+
+        def check(s, force=False):
+            calls.append(1)
+            updater._state.update(checked_at=updater.time.time(), result=self.res)
+            return self.res
+        s = store.load_settings()
+        s.update(update_repo="A/B", update_auto_check=True)
+        store.save_settings(s)
+        with mock.patch.object(updater, "check", check), mock.patch.dict(updater._state, {"checked_at": 0, "result": None}):
+            self.res = new
+            self.assertEqual([updater.notice()["latest"], updater.notice()["latest"], len(calls)], ["1.0.1", "1.0.1", 1])   # 방금 확인했으면 다시 묻지 않는다
+            updater._state["checked_at"] -= updater.RECHECK + 1
+            self.res = {**new, "newer": False}
+            self.assertEqual((updater.notice(), len(calls)), ({}, 2))
+            updater._state["checked_at"] = 0
+            self.res = {**new, "error": "끊김"}
+            self.assertEqual(updater.notice(), {})
+            store.save_settings({**s, "update_auto_check": False})
+            self.assertEqual((updater.notice(), len(calls)), ({}, 3))
+        store.save_settings(dict(store.DEFAULT_SETTINGS))
+
     def test_repo_url_cleanup(self):
         from app import updater
         for v in ("https://github.com/A/B/releases/tag/v1.0.1", "A/B", "github.com/A/B.git", " https://github.com/A/B/ "):
@@ -676,6 +701,48 @@ class AdsTests(unittest.TestCase):
     def test_wording_changes(self):
         g = self.A.snapshot()["models"][0]
         self.assertEqual(len({self.A.write_ad(g, style=i)["body"] for i in range(16)}), 16)
+
+    def test_note_in_odoo(self):
+        from unittest import mock
+        A, posts = self.A, []
+
+        class Odoo(self.Odoo):
+            down = False
+
+            def search_read(self, model, domain, fields, order=None, limit=None):
+                if model == "ir.attachment" and fields == ["name"]:
+                    return [{"name": f"p{i}.jpg"} for i in domain[0][2]]
+                return super().search_read(model, domain, fields, order, limit)
+
+            def call(self, model, method, **kw):
+                if self.down:
+                    raise OSError("끊김")
+                posts.append((model, method, kw["ids"], kw["body"]))
+        gw = Odoo()
+        A.refresh(gw)
+        acc = A.market.save_account(None, "x", "", "", "")
+        own, ad = A.create_ad("iPhone 13 Mini"), A.create_device_ad(1001)
+        for i in (own, ad):
+            A.save_ad(i, "t", "b", 419, acc)
+        A.add_photo(own, self.photo(1), "0" * 64)                   # 직접 넣은 사진
+        A.add_photo(ad, self.photo(2), "f" * 64, 50)                # Odoo 사진
+        with mock.patch.object(A, "gateway", lambda: gw):
+            self.assertFalse(A.note_odoo(ad))                       # 올리기 전에는 적지 않는다
+            A.mark_posted(own)
+            self.assertFalse(A.note_odoo(own))
+            A.mark_posted(ad)
+            gw.down = True
+            with self.assertRaises(OSError):
+                A.note_odoo(ad)
+            self.assertEqual(A.get_ad(ad)["noted_at"], "")
+            gw.down = False
+            self.assertEqual([A.note_odoo(ad), A.note_odoo(ad)], [True, False])      # 두 번 적지 않는다
+            self.assertEqual(posts[0][:3], ("stock.lot", "message_post", [1001]))
+            self.assertRegex(posts[0][3], r"^Facebook에 사용함 \(\d{4}-\d\d-\d\d\): 사진 1장 - p50\.jpg$")
+            A.mark_posted(ad, False)
+            self.assertTrue(A.note_odoo(ad))
+            self.assertIn("취소", posts[1][3])
+            self.assertEqual(len(posts), 2)
 
     def test_photos_not_reused(self):
         A = self.A

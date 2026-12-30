@@ -290,6 +290,9 @@ def _db():
         id INTEGER PRIMARY KEY AUTOINCREMENT, ad_id INTEGER, label TEXT, sha TEXT, look TEXT, file TEXT, added_at TEXT
     );
     """)
+    for table, col in (("fb_photos", "src INTEGER"), ("fb_ads", "noted_at TEXT DEFAULT ''")):       # 1.7.2까지의 표에는 없다
+        if col.split()[0] not in [x[1] for x in c.execute(f"PRAGMA table_info({table})")]:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
     return c
 
 
@@ -412,7 +415,7 @@ def list_ads():
     with _db() as c:
         ads = [dict(r) for r in c.execute("SELECT * FROM fb_ads ORDER BY id DESC")]
         for a in ads:
-            a["photos"] = [dict(r) for r in c.execute("SELECT id, file FROM fb_photos WHERE ad_id=? ORDER BY id", (a["id"],))]
+            a["photos"] = [dict(r) for r in c.execute("SELECT id, file, src FROM fb_photos WHERE ad_id=? ORDER BY id", (a["id"],))]
             a["todo"] = json.loads(a["todo"] or "[]")
             v = live.get(a["variant"])
             if a["lot"]:
@@ -453,6 +456,33 @@ def mark_posted(ad_id, on=True):
         c.execute("UPDATE fb_ads SET posted_at=? WHERE id=?", (market._now() if on else None, ad_id))
 
 
+def odoo_photos_used(a):
+    """이 광고에 쓴 Odoo 사진 번호들. 출처를 기록하기 전(1.7.2까지)에 넣은 사진은 None."""
+    return [p["src"] for p in a["photos"] if p["src"] != 0] if a["lot"] else []
+
+
+def note_odoo(ad_id):
+    """Odoo 기기(시리얼)의 메모 기록에 사진을 Facebook에 썼다고, 또는 취소했다고 한 줄 남긴다.
+    지금 상태와 이미 맞으면 아무것도 하지 않는다. → 새로 적었으면 True"""
+    a = get_ad(ad_id)
+    used, on = odoo_photos_used(a), bool(a["posted_at"])
+    if on == bool(a["noted_at"]) or (on and not used):
+        return False
+    gw = gateway()
+    if not gw:
+        return False
+    if on:
+        ids = [x for x in used if x]
+        names = [x["name"] for x in gw.search_read("ir.attachment", [("id", "in", ids)], ["name"], order="id", limit=50)] if ids else []
+        text = f"Facebook에 사용함 ({a['posted_at'][:10]}): 사진 {len(used)}장" + (f" - {', '.join(names)}" if names else "")
+    else:
+        text = f"Facebook 사용 표시 취소함 ({market._now()[:10]})"
+    gw.call("stock.lot", "message_post", ids=[a["lot"]], body=text)
+    with store._lock, _db() as c:
+        c.execute("UPDATE fb_ads SET noted_at=? WHERE id=?", (market._now() if on else "", ad_id))
+    return True
+
+
 def delete_ad(ad_id):
     """올렸던 광고의 사진 지문은 남긴다 (지운 뒤에도 같은 사진을 다시 못 쓰게)."""
     a = get_ad(ad_id)
@@ -484,8 +514,8 @@ def photo_dir(ad_id):
     return os.path.join(store.DATA_DIR, "ads-photos", str(int(ad_id)))
 
 
-def add_photo(ad_id, data_b64, look):
-    """look: 화면에서 계산한 사진 모양 지문(64자리 16진수). 크기를 바꾸거나 다시 저장한 사진도 잡는다."""
+def add_photo(ad_id, data_b64, look, src=0):
+    """src: Odoo 사진이면 그 번호, 직접 넣은 사진이면 0. look: 화면에서 계산한 사진 모양 지문(64자리 16진수). 크기를 바꾸거나 다시 저장한 사진도 잡는다."""
     ad = get_ad(ad_id)
     if not ad:
         raise ValueError("광고를 찾을 수 없습니다.")
@@ -500,8 +530,8 @@ def add_photo(ad_id, data_b64, look):
         for r in c.execute("SELECT * FROM fb_photos"):
             if r["sha"] == sha or bin(int(r["look"], 16) ^ bits).count("1") <= SAME_PHOTO:
                 raise ValueError(f"이미 쓴 사진과 같거나 거의 같습니다 ({r['label']}, {r['added_at']}). 새로 찍은 사진을 넣으세요.")
-        pid = c.execute("INSERT INTO fb_photos(ad_id, label, sha, look, file, added_at) VALUES (?,?,?,?,'',?)",
-                        (ad["id"], f"광고 {ad['id']} {ad['model']}", sha, look, market._now())).lastrowid
+        pid = c.execute("INSERT INTO fb_photos(ad_id, label, sha, look, file, added_at, src) VALUES (?,?,?,?,'',?,?)",
+                        (ad["id"], f"광고 {ad['id']} {ad['model']}", sha, look, market._now(), src)).lastrowid
         os.makedirs(photo_dir(ad["id"]), exist_ok=True)
         path = os.path.join(photo_dir(ad["id"]), f"{pid}.jpg")
         with open(path, "wb") as f:

@@ -32,6 +32,8 @@ _log = logging.getLogger(__name__)
 API = os.environ.get("REORDER_UPDATE_API", "https://api.github.com")   # 테스트 때만 바꿈
 _state = {"checked_at": 0, "result": None, "error": None}
 _lock = threading.Lock()
+_checking = threading.Lock()
+RECHECK = 1800      # 창을 열 때 이보다 오래된 결과면 다시 확인한다 (초)
 
 
 def parse_version(v):
@@ -126,6 +128,19 @@ def check(settings=None, force=False):
     return res
 
 
+def notice():
+    """앱 창을 열었을 때 보여 줄 새 버전 안내. 자동 확인을 껐거나, 최신이거나, 확인에 실패하면 {}."""
+    s = store.load_settings()
+    if not s.get("update_auto_check", True) or not repo_name(s):
+        return {}
+    with _checking:         # 켜자마자 뒤에서 도는 확인과 겹치면 그 결과를 기다려 같이 쓴다
+        res = _state["result"] if time.time() - _state["checked_at"] < RECHECK else None
+        res = res or check(s, force=True)
+    if res.get("error") or not res.get("newer"):
+        return {}
+    return {k: res[k] for k in ("current", "latest", "can_update", "page")}
+
+
 def cached():
     return _state["result"]
 
@@ -182,9 +197,7 @@ def background_checker(stop):
     """시작할 때와 12시간마다 새 버전 확인 (설정에서 끌 수 있음)."""
     while True:
         try:
-            s = store.load_settings()
-            if s.get("update_auto_check", True) and repo_name(s):
-                check(s, force=True)
+            notice()
         except Exception:
             _log.exception("update check failed")
         if stop.wait(12 * 3600):
