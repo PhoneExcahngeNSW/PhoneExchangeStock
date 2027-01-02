@@ -1105,6 +1105,31 @@ Clicks on listing
             c.execute("INSERT INTO fb_accounts(name) VALUES ('old')")
         self.assertEqual([(a["name"], a["chrome"]) for a in self.M.list_accounts()], [("old", "")])
 
+    def test_click_growth(self):
+        from unittest import mock
+        M = self.M
+        a = M.save_account(None, "A", "", "", "")
+        grow = lambda: {u: g and (g[0], f"{g[1]:%m-%d}", g[2]) for u, g in M.get_account(a)["grow"].items()}  # noqa: E731
+        def add(day, n):
+            with mock.patch.object(M, "_now", lambda: day + " 10:00"):
+                M.add_check(a, "ok", "yes", "", n)
+        add("2026-11-20", 100)
+        self.assertEqual(grow(), {"day": None, "week": None, "month": None})
+        add("2026-12-20", 160)
+        add("2026-12-28", 200)
+        add("2026-12-30", 230)
+        add("2026-12-30", None)                                    # 클릭수를 안 적은 점검은 세지 않는다
+        add("2026-12-31", 240)
+        add("2026-12-31", 250)                                     # 같은 날 두 번이면 전날과 비교
+        self.assertEqual(grow(), {"day": (20, "12-30", 1), "week": (90, "12-20", 11), "month": (150, "11-20", 41)})
+        h = {u: [(t, n, d) for t, n, d, _ in rows] for u, rows in M.click_history(a).items()}
+        self.assertEqual(h["day"][:2] + h["day"][-1:], [("2026-12-31", 250, 20), ("2026-12-30", 230, 30), ("2026-11-20", 100, None)])
+        self.assertEqual(h["week"][:2], [("2026-12-28 ~ 01-03", 250, 90), ("2026-12-14 ~ 12-20", 160, 60)])
+        self.assertEqual(h["month"], [("2026-12", 250, 150), ("2026-11", 100, None)])
+        from app import market_views as V
+        self.assertIn("12-20부터 11일간", str(V.view_list({})))
+        self.assertIn("2026-12-28 ~ 01-03", str(V.view_account({"id": str(a)})))
+
     def test_account_flow(self):
         M = self.M
         a = M.save_account(None, "A", "a@example.com", "pw-1", "")
@@ -1115,8 +1140,23 @@ Clicks on listing
         M.add_check(a, "ok", "yes", "", listings=M.parse_listings(self.PASTE))
         M.add_check(a, "warn", "no", "제한", listings=M.parse_listings(self.PASTE.replace("1,204", "1,214")))
         acc = M.get_account(a)
-        self.assertEqual((acc["health"], acc["ads"], acc["clicks"], acc["delta"]), ("warn", "no", 3715, 10))
+        self.assertEqual((acc["health"], acc["ads"], acc["clicks"], acc["grow"]["day"][0]), ("warn", "no", 3715, 10))
         self.assertEqual(M.latest_listings(a)[1][1]["delta"], 10)
+        M.add_check(a, "ok", "yes", "")                            # 클릭수를 적지 않은 점검
+        M.fix_clicks(a, 3720)                                      # 보이는 숫자가 나온 기록을 고친다
+        acc = M.get_account(a)
+        self.assertEqual((acc["clicks"], acc["grow"]["day"][0], [k["clicks"] for k in M.list_checks(a)]), (3720, 15, [None, 3720, 3705]))
+        b = M.save_account(None, "B", "", "", "")
+        from app import market_views as V
+        def post(clicks):
+            got = []
+            V.handle_post("/market/clicks", {"id": [str(b)], "clicks": [clicks]}, lambda st, h: got.append(dict(h)["Location"]))
+            return got[0].startswith("/market?") and "err=1" not in got[0]
+        self.assertEqual([post(x) for x in ("", "-5", "abc", "9999999999")], [False] * 4)
+        self.assertIsNone(M.get_account(b)["clicks"])
+        self.assertTrue(post("12") and post("0"))                  # 점검 전이면 첫 기록을 만들고, 다음부터는 그것을 고친다
+        self.assertEqual((M.get_account(b)["clicks"], len(M.list_checks(b))), (0, 1))
+        M.delete_account(b)
         M.delete_account(a)
         self.assertEqual((M.list_accounts(), self.box), ([], {}))
 

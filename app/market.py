@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import phone, secretbox, store, totp
 
@@ -105,14 +105,53 @@ def parse_listings(text):
 # ----------------------------------------------------------------------
 # 계정
 
+UNITS = {"day": ("일", 1), "week": ("일주일", 7), "month": ("월", 30)}
+
+
+def _click_records(c, acc_id):
+    """클릭수를 적은 기록 [(날짜, 그때의 총 클릭수)], 오래된 것부터."""
+    return [(date.fromisoformat(d[:10]), n) for d, n in c.execute(
+        "SELECT checked_at, clicks FROM fb_checks WHERE account_id=? AND clicks IS NOT NULL ORDER BY id", (acc_id,))]
+
+
+def growth(recs, days):
+    """마지막 기록이 그 days일 전보다 얼마나 늘었는지 (증가량, 비교한 날짜, 실제로 지난 날수). 비교할 기록이 없으면 None.
+    딱 그날 기록이 없으면 그보다 앞선 가장 가까운 기록, 그것도 없으면 첫 기록과 비교한다."""
+    if len(recs) < 2:
+        return None
+    end, now = recs[-1]
+    d, n = next((r for r in reversed(recs[:-1]) if r[0] <= end - timedelta(days=days)), recs[0])
+    return now - n, d, (end - d).days
+
+
+def click_history(acc_id):
+    """일·주(월요일부터)·월별 {단위: [(기간 이름, 마지막 클릭수, 증가량, 비교한 날짜)]}, 최근 것부터. 첫 기간은 그 안의 첫 기록과 비교한다."""
+    with _db() as c:
+        recs = _click_records(c, acc_id)
+    start = {"day": lambda d: d, "week": lambda d: d - timedelta(days=d.weekday()), "month": lambda d: d.replace(day=1)}
+    name = {"day": lambda d: f"{d:%Y-%m-%d}", "week": lambda d: f"{d:%Y-%m-%d} ~ {d + timedelta(days=6):%m-%d}", "month": lambda d: f"{d:%Y-%m}"}
+    out = {}
+    for u in UNITS:
+        last, first = {}, {}
+        for i, (d, _) in enumerate(recs):
+            last[start[u](d)] = i
+            first.setdefault(start[u](d), i)
+        rows, prev = [], None
+        for k, i in last.items():
+            j = first[k] if prev is None else prev
+            rows.append((name[u](k), recs[i][1], recs[i][1] - recs[j][1] if i != j else None, recs[j][0] if i != j else None))
+            prev = i
+        out[u] = rows[::-1][:31]
+    return out
+
+
 def list_accounts():
     with _db() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM fb_accounts ORDER BY name COLLATE NOCASE, id")]
         for r in rows:
-            two = c.execute("SELECT clicks FROM fb_checks WHERE account_id=? AND clicks IS NOT NULL ORDER BY id DESC LIMIT 2",
-                            (r["id"],)).fetchall()
-            r["clicks"] = two[0][0] if two else None
-            r["delta"] = two[0][0] - two[1][0] if len(two) == 2 else None
+            recs = _click_records(c, r["id"])
+            r["clicks"] = recs[-1][1] if recs else None
+            r["grow"] = {u: growth(recs, n) for u, (_, n) in UNITS.items()}
     return rows
 
 
@@ -192,6 +231,21 @@ def add_check(acc_id, health, ads, issue, clicks=None, listings=()):
                       [(cid, x["title"], x["price"], x["clicks"]) for x in listings])
         c.execute("UPDATE fb_accounts SET health=?, ads=?, issue=?, checked_at=? WHERE id=?", (health, ads, issue, now, acc_id))
     return cid
+
+
+def fix_clicks(acc_id, clicks):
+    """목록에 보이는 클릭수를 바로잡는다. 새 점검을 만들지 않고 그 숫자가 나온 기록을 고친다. 점검한 적이 없으면 첫 기록을 만든다."""
+    if not 0 <= clicks <= 999999999:
+        raise ValueError("클릭수를 다시 확인하세요.")
+    a = get_account(acc_id)
+    if not a:
+        raise ValueError("계정을 찾을 수 없습니다.")
+    with store._lock, _db() as c:
+        row = c.execute("SELECT id FROM fb_checks WHERE account_id=? ORDER BY clicks IS NULL, id DESC LIMIT 1", (acc_id,)).fetchone()
+        if row:
+            c.execute("UPDATE fb_checks SET clicks=? WHERE id=?", (clicks, row[0]))
+    if not row:
+        add_check(acc_id, a["health"], a["ads"], a["issue"], clicks)
 
 
 def list_checks(acc_id, limit=30):
