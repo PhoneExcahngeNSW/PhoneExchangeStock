@@ -513,6 +513,8 @@ def view_home(q):
             pack = f'<br><small>= {fmt(l["qty_to_order"] / l["purchase_factor"])} {esc(l["purchase_uom_name"])}</small>'
         po = f'<a href="{esc(l["po_url"])}" target="_blank">{esc(l["po_name"])}</a>' if l["po_url"] else esc(l["po_name"])
         saved = ' <span class="tag s-saved" title="직접 지정한 값이 저장되어 있습니다">저장된 지정</span>' if l["pref"] else ""
+        if l["state"] == "draft" and not l["pref"] and not l["odoo_vendor_id"] and l["base_uom_id"]:      # 단위가 없으면 예전 버전의 조회
+            saved = ' <span class="tag s-auto s-muted" title="Odoo에 공급업체가 없어 상품코드 모양으로 정했습니다">코드로 지정</span>'
         wait = ""
         if l["state"] != "oos" and (sid, l["product_id"]) in oos_idx and l["id"] not in oos_by_line:
             wait = f' <span class="tag s-wait" title="이전에 품절로 주문 못 한 수량이 품절 목록에 있습니다">품절 대기 {fmt(oos_idx[(sid, l["product_id"])])}개</span>'
@@ -665,6 +667,7 @@ def view_home(q):
         if (!l.pref) {{ const c = sel.querySelector('option[value=clear]'); if (c) c.remove(); if (!l.vendor_id && l.state!=='excluded' && !sel.querySelector('option[value=""]')) sel.insertAdjacentHTML('afterbegin','<option value="">공급업체 선택…</option>'); sel.value = l.vendor_id||''; }}
         sel.dataset.prev = sel.value;
       }}
+      const au = tr.querySelector('.s-auto'); if (au) au.remove();
       let sv = tr.querySelector('.s-saved');
       if (l.pref && !sv) tag.insertAdjacentHTML('afterend',' <span class="tag s-saved">저장된 지정</span>');
       if (!l.pref && sv) sv.remove();
@@ -1061,6 +1064,7 @@ def view_prefs(q):
     n_exc = sum(1 for p in prefs if p["excluded"])
     return page("품목 지정", f"""<div class="card"><p class="hint">사용량·발주 화면에서 직접 고른 공급업체와 제외 품목입니다.
     모든 매장에 적용되며, Odoo 품목에 등록된 공급업체보다 우선합니다. (공급업체 지정 {len(prefs) - n_exc}개 · 제외 {n_exc}개)</p>
+    <p class="hint">둘 다 없는 품목 중 상품코드가 100으로 시작하는 8자리 숫자(예: 10011175)이면 Mobile Mall로 자동 지정합니다.</p>
     <div class="wrap"><table><thead><tr><th class="l">품목</th><th class="l">공급업체 / 제외</th><th class="l">지정 일시</th><th></th></tr></thead>
     <tbody>{rows or '<tr><td colspan="4" class="l">아직 지정한 품목이 없습니다.</td></tr>'}</tbody></table></div></div>""",
                 "prefs", q.get("msg"), q.get("err") == "1")

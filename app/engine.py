@@ -108,8 +108,19 @@ def round_to_pack(qty, pack):
     return float(math.ceil(round(qty, 6)))
 
 
+CODE_VENDORS = [(re.compile(r"100\d{5}"), "mobile mall")]       # 내부코드 모양 → 공급업체 이름 (예: 10011175)
+
+
+def code_vendor(line):
+    """내부코드 모양으로 아는 공급업체 (id, 이름). 모르면 (None, '')."""
+    for rx, name in CODE_VENDORS:
+        if rx.fullmatch((line.get("default_code") or "").strip()):
+            return next(((v["partner_id"], v["name"]) for v in vendor_choices() if name in v["name"].lower()), (None, ""))
+    return None, ""
+
+
 def resolve(line, pref):
-    """직접 지정(pref) > Odoo 공급업체 순으로 공급업체·구매단위·발주수량·상태를 정한다."""
+    """직접 지정(pref) > Odoo 공급업체 > 내부코드 모양 순으로 공급업체·구매단위·발주수량·상태를 정한다."""
     used = line["used_qty"]
     if pref and pref.get("excluded"):
         return {"vendor_id": None, "vendor_name": "", "purchase_uom_id": line["base_uom_id"],
@@ -122,6 +133,8 @@ def resolve(line, pref):
         vendor_id, vendor_name = line.get("odoo_vendor_id"), line.get("odoo_vendor_name") or ""
         puom, factor = line["odoo_puom_id"], line["odoo_pfactor"] or 1.0
         src = "vendor" if pref and pref.get("vendor_id") else None
+        if not vendor_id:
+            vendor_id, vendor_name = code_vendor(line)
     qty = round_to_pack(used, factor)
     state = "skipped" if qty <= 0 else ("draft" if vendor_id else "no_vendor")
     return {"vendor_id": vendor_id, "vendor_name": vendor_name, "purchase_uom_id": puom,

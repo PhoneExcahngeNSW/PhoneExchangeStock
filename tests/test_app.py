@@ -118,6 +118,25 @@ class TestDemoFlow(unittest.TestCase):
         self.assertTrue(same)
         self.assertTrue(all(x["vendor_name"] == "Crazyparts" and x["state"] == "draft" and x["pref"] for x in same))
 
+    def test_vendor_by_code(self):
+        from app import server
+        gw = DemoGateway.instance()
+        none = next(p for p in gw.products.values() if not p["seller_ids"])
+        has = next(p for p in gw.products.values() if p["seller_ids"])
+        none["default_code"] = has["default_code"] = "10011175"
+        days = (TODAY - timedelta(days=30), TODAY)
+        get = lambda run, p: [(l["state"], l["vendor_name"], l["vendor_sku"]) for l in store.get_lines(run) if l["product_id"] == p["id"]]  # noqa: E731
+        run = engine.run_lookup(*days)
+        self.assertEqual(set(get(run, none)), {("draft", "Mobile Mall", "10011175")})
+        self.assertNotIn("Mobile Mall", {v for _, v, _ in get(run, has)})        # Odoo에 등록된 업체가 먼저
+        self.assertEqual(server.view_home({"run": str(run)}).count("코드로 지정</span>"), len(get(run, none)))
+        engine.assign(run, none["id"], vendor_id=12)                              # 직접 고른 것이 먼저
+        self.assertEqual({v for _, v, _ in get(engine.run_lookup(*days), none)}, {"Crazyparts"})
+        engine.assign(run, none["id"], exclude=True)
+        self.assertEqual({s for s, _, _ in get(engine.run_lookup(*days), none)}, {"excluded"})
+        for code in ("1001117", "100111756", "20011175", "A10011175", "", None):
+            self.assertEqual(engine.code_vendor({"default_code": code}), (None, ""))
+
     def test_exclude_and_clear(self):
         run_id = engine.run_lookup(TODAY - timedelta(days=30), TODAY)
         l = next(x for x in store.get_lines(run_id) if x["state"] == "draft" and x["default_code"] == "CASE-IP15")
