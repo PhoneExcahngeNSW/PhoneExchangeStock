@@ -200,6 +200,13 @@ class TestDemoFlow(unittest.TestCase):
         oos_items = server.cart_items(0, l["vendor_id"], oos=True)
         self.assertEqual(oos_items[0]["product_id"], l["product_id"])  # 품절 목록 장바구니
         self.assertIn("품절 목록", server.view_oos({}))
+        lone = next(x for x in store.get_lines(run_id) if x["state"] == "no_vendor")
+        engine.mark_oos(lone["id"])                                     # 공급업체를 안 정한 품목은 따로 보기에만 나온다
+        act = lambda i: f'name="oos" value="{store.open_oos_by_line(i)["id"]}"'  # noqa: E731
+        main, rest = server.view_oos({}), server.view_oos({"none": "1"})
+        self.assertEqual([act(l["id"]) in main, act(lone["id"]) in main, "1개는 숨겼습니다" in main], [True, False, True])
+        self.assertEqual([act(l["id"]) in rest, act(lone["id"]) in rest], [False, True])
+        engine.undo_oos(store.open_oos_by_line(lone["id"])["id"])
         with self.assertRaises(Exception):
             engine.mark_oos(l["id"])                                    # 중복 방지
         engine.undo_oos(o["id"])

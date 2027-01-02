@@ -271,7 +271,7 @@ def view_dashboard(q):
     run = store.get_run()
     lines = store.get_lines(run["id"]) if run else []
     draft = sum(1 for l in lines if l["state"] == "draft")
-    oos = store.list_oos()
+    oos = [r for r in store.list_oos() if r["vendor_id"]]       # 품절 목록 화면과 같은 기준
 
     # 직원 설명
     st = store.staff_missing_stats(30)
@@ -928,8 +928,27 @@ def cart_csv(q, start):
     return [buf.getvalue().encode("utf-8")]
 
 
+OOS_CSS = """<style>
+.oosl td.name{white-space:normal;width:60%;min-width:200px;line-height:1.4;overflow-wrap:anywhere}.oosl td.name code{font-size:11.5px;color:#8a8fa8}
+.oosl .toolbar{gap:6px;flex-wrap:nowrap}.oosl tbody tr:not(.grp):hover td{background:#fafaff}
+@media (max-width:1000px){.oosl .toolbar{flex-wrap:wrap}}
+</style>"""
+OOS_JS = """<script>
+(()=>{const KEY='fold-oos';let F={};try{F=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+ const heads=[...document.querySelectorAll('.oosl tr.grp')];
+ const render=()=>{heads.forEach(h=>{const shut=!!F[h.dataset.v];h.classList.toggle('closed',shut);
+   document.querySelectorAll('.oosl tr[data-of="'+h.dataset.v+'"]').forEach(t=>t.style.display=shut?'none':'');});
+   try{localStorage.setItem(KEY,JSON.stringify(F))}catch(e){}};
+ heads.forEach(h=>h.addEventListener('click',()=>{F[h.dataset.v]=F[h.dataset.v]?0:1;render();}));
+ window.foldOos=shut=>{heads.forEach(h=>F[h.dataset.v]=shut?1:0);render();};render();})();
+</script>"""
+
+
 def view_oos(q):
-    items = store.list_oos()
+    """공급업체를 정하지 않은 품목은 숨긴다 (사람이 따로 주문하는 것). ?none=1 이면 그것만 보여 준다."""
+    everything, only_none = store.list_oos(), q.get("none") == "1"
+    items = [r for r in everything if bool(r["vendor_id"]) != only_none]
+    n_none = sum(not r["vendor_id"] for r in everything)
     done = store.list_oos("done")[-50:]
     groups = {}
     for r in items:
@@ -941,12 +960,15 @@ def view_oos(q):
             return (today - date.fromisoformat(r["created_at"][:10])).days
         except (TypeError, ValueError):
             return ""
+
+    def plain(name):        # 앞의 [코드]는 아래 줄에 따로 보여 준다
+        return re.sub(r"^\[[^\]]*\] *", "", name or "")
     blocks = []
     for (vid, vname), rs in sorted(groups.items(), key=lambda x: x[0][1]):
         v = store.get_vendor(vid) or {}
-        trs = "".join(f"""<tr><td class="l"><small>{esc(r['created_at'])}</small><br><small>{days(r)}일째</small></td>
-          <td class="l">{esc(r['shop_name'])}</td><td class="l"><code>{esc(r['vendor_sku'] or r['default_code'])}</code></td>
-          <td class="l">{esc(r['product_name'])}<br><small>{esc(r['note'])}</small></td>
+        trs = "".join(f"""<tr data-of="{vid or 0}"><td class="l"><small title="{esc(r['created_at'])}">{esc((r['created_at'] or '')[:10])}<br>{days(r)}일째</small></td>
+          <td class="l">{esc(r['shop_name'])}</td>
+          <td class="l name">{esc(plain(r['product_name']))}<br><code>{esc(r['vendor_sku'] or r['default_code'])}</code> <small>{esc(r['note'])}</small></td>
           <td><b>{fmt(r['purchase_qty'])}</b> <small>{esc(r['purchase_uom_name'])}</small></td>
           <td class="l">{_search_link(v, {'sku': r['vendor_sku'] or r['default_code'] or '', 'name': r['product_name']})}</td>
           <td class="l"><form method="post" action="/oos/act" class="toolbar">{csrf_field()}<input type="hidden" name="oos" value="{r['id']}">
@@ -955,19 +977,23 @@ def view_oos(q):
             <button name="act" value="delete" class="danger sm" onclick="return confirm('목록에서 지울까요?')">삭제</button></form></td></tr>"""
                       for r in rs)
         cart = f'<a class="btn sec sm" href="/cart?oos=1&vendor={vid}">🛒 장바구니용 (재입고되면 담기)</a>' if vid else ""
-        blocks.append(f"""<tr class="grp"><td colspan="7">{esc(vname)} <small>({len(rs)})</small> <span style="margin-left:12px;font-weight:400">{cart}</span></td></tr>{trs}""")
+        blocks.append(f"""<tr class="grp" data-v="{vid or 0}"><td colspan="6"><span class="caret">▼</span> {esc(vname)} <small>({len(rs)})</small> <span style="margin-left:12px;font-weight:400" onclick="event.stopPropagation()">{cart}</span></td></tr>{trs}""")
     done_rows = "".join(f"""<tr><td class="l"><small>{esc(r['done_at'])}</small></td><td class="l">{esc(r['shop_name'])}</td>
-        <td class="l">{esc(r['vendor_name'])}</td><td class="l">{esc(r['product_name'])}</td><td>{fmt(r['purchase_qty'])}</td>
+        <td class="l">{esc(r['vendor_name'])}</td><td class="l name">{esc(r['product_name'])}</td><td>{fmt(r['purchase_qty'])}</td>
         <td><form method="post" action="/oos/act">{csrf_field()}<input type="hidden" name="oos" value="{r['id']}">
         <button name="act" value="reopen" class="sec sm">↺ 다시 열기</button></form></td></tr>"""
                         for r in reversed(done))
-    body = f"""<div class="card"><h2>품절 목록</h2>
+    other = ('<p class="hint"><a href="/oos">← 품절 목록으로</a></p>' if only_none else
+             f'<p class="hint">공급업체를 정하지 않은 {n_none}개는 숨겼습니다. <a href="/oos?none=1">보기</a></p>' if n_none else "")
+    fold = ("""<div class="toolbar"><button type="button" class="sec sm" onclick="foldOos(false)">▾ 모두 펼치기</button>
+      <button type="button" class="sec sm" onclick="foldOos(true)">▸ 모두 접기</button></div>""" if blocks else "")
+    body = f"""{OOS_CSS}<div class="card"><div class="row" style="justify-content:space-between"><h2>{'공급업체를 정하지 않은 품절 품목' if only_none else '품절 목록'}</h2>{fold}</div>
       <p class="hint">공급업체에 재고가 없어 주문하지 못한 품목입니다. 결과 화면이나 장바구니 화면의 <b>품절</b> 버튼으로 저장됩니다.
       재입고되면 공급업체의 '장바구니용'으로 담고 <b>주문 완료</b>를 누르세요. Odoo RFQ로 주문하려면 <b>발주 대상으로</b>를 누른 뒤 원래 조회 화면에서 발주하세요.</p>
-      <div class="wrap"><table><thead><tr><th class="l">등록</th><th class="l">매장</th><th class="l">SKU</th><th class="l">품목</th><th>수량</th><th></th><th class="l"></th></tr></thead>
-      <tbody>{''.join(blocks) or '<tr><td colspan="7" class="l">품절 목록이 비어 있습니다.</td></tr>'}</tbody></table></div></div>
+      <div class="wrap"><table class="oosl"><thead><tr><th class="l">등록</th><th class="l">매장</th><th class="l">품목</th><th>수량</th><th></th><th class="l"></th></tr></thead>
+      <tbody>{''.join(blocks) or '<tr><td colspan="6" class="l">품절 목록이 비어 있습니다.</td></tr>'}</tbody></table></div>{other}</div>
       <details class="card"><summary><b>처리 완료 기록</b> <small>(최근 50건)</small></summary>
-      <div class="wrap"><table><tbody>{done_rows or '<tr><td class="l">기록이 없습니다.</td></tr>'}</tbody></table></div></details>"""
+      <div class="wrap"><table class="oosl"><tbody>{done_rows or '<tr><td class="l">기록이 없습니다.</td></tr>'}</tbody></table></div></details>{OOS_JS}"""
     return page("품절 목록", body, "oos", q.get("msg"), q.get("err") == "1")
 
 
