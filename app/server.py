@@ -488,10 +488,10 @@ def view_home(q):
             total = sum(x["qty_to_order"] for x in visible if x["shop_id"] == sid and x["state"] == "draft")
             nov = sum(1 for x in visible if x["shop_id"] == sid and x["state"] == "no_vendor")
             rows.append(f'<tr class="shop" data-shop="{sid}"><td colspan="7"><span class="caret">▼</span> {esc(cur_shop)} '
-                        f'<small>· 발주 대상 {n}개 품목, {fmt(total)}개'
+                        f'<small>· 발주 대상 <span class="tot" data-shop="{sid}">{n}개 품목, {fmt(total)}개</span>'
                         f'{f" · 공급업체 없음 {nov}" if nov else ""}</small>'
                         f'<label class="shopsel" onclick="event.stopPropagation()"><input type="checkbox" class="shopall" data-shop="{sid}" checked> 이 매장 전체 선택 '
-                        f'(<span class="selcnt" data-shop="{sid}">{n}</span>개 선택됨)</label></td></tr>')
+                        f'(<span class="selcnt" data-shop="{sid}">{n}개 품목, {fmt(total)}개</span> 선택됨)</label></td></tr>')
         vkey = l["vendor_name"] if l["state"] not in ("no_vendor", "excluded", "skipped") else ""
         if vkey != cur_vendor:
             cur_vendor = vkey
@@ -542,6 +542,10 @@ def view_home(q):
     errbox = f'<div class="flash err">이 조회는 실패했습니다: {esc(run["error"])}</div>' if run["error"] else ""
     toggle = (f'<span class="seg"><a href="/usage?run={run["id"]}" class="{"" if show_all else "on"}">발주 대상만</a>'
               f'<a href="/usage?run={run["id"]}&all=1" class="{"on" if show_all else ""}">전체 {len(lines)}개 (제외·사용량 0 포함)</a></span>')
+    drafts = [l for l in visible if l["state"] == "draft"]
+    summed = f'{len(drafts)}개 품목, {fmt(sum(l["qty_to_order"] for l in drafts))}개'
+    grand = (f'<div class="row" id="grand" style="margin-top:14px;font-size:15px"><b>전체 합계</b>'
+             f'<span>선택됨 <b class="selcnt">{summed}</b></span><small>발주 대상 <span class="tot">{summed}</span></small></div>' if visible else "")
     vbar = {}
     for l in lines:
         if l["state"] in ("draft", "ordered") and l["vendor_id"]:
@@ -568,9 +572,9 @@ def view_home(q):
       <col style="width:120px"><col style="width:190px"><col style="width:170px"></colgroup>
       <thead><tr><th class="c"></th><th class="l">품목</th><th>사용량</th><th>현재고</th><th>발주수량</th><th class="l">공급업체</th><th class="l">상태</th></tr></thead>
       <tbody>{table}</tbody></table>
-    <div class="row" style="margin-top:14px"><button class="lg">{'📦 선택 항목 발주 + 바로 입고' if store.load_settings().get('auto_receive') else '📝 선택 항목 Odoo 발주(RFQ) 생성'}</button>
+    {grand}<div class="row" style="margin-top:14px"><button class="lg">{'📦 선택 항목 발주 + 바로 입고' if store.load_settings().get('auto_receive') else '📝 선택 항목 Odoo 발주(RFQ) 생성'}</button>
       <small>{'매장 × 공급업체별로 발주를 만들어 바로 확정하고, 주문 수량 그대로 각 매장 창고에 입고까지 처리합니다 (설정에서 끌 수 있음).' if store.load_settings().get('auto_receive') else '매장 × 공급업체별로 견적요청 초안이 만들어지고, 각 매장 창고로 입고되도록 설정됩니다.'}
-      접힌 매장도 체크된 품목은 함께 발주됩니다 (매장 제목의 '선택됨' 개수 확인).</small></div></form></div>
+      접힌 매장도 체크된 품목은 함께 발주됩니다 (위 '전체 합계'의 선택됨 확인).</small></div></form></div>
     <script>
     const RUN={run['id']}, CSRF="{CSRF}";
     const LABEL={json.dumps({k: v for k, v in STATE_LABEL.items()}, ensure_ascii=False)};
@@ -604,12 +608,17 @@ def view_home(q):
     document.querySelectorAll('tr.grp').forEach(t=>t.addEventListener('click',()=>{{ const k='g'+t.dataset.grp; F[k]=F[k]?0:1; render(); }}));
     function foldAll(close){{ document.querySelectorAll('tr.shop').forEach(t=>F['s'+t.dataset.shop]=close?1:0); document.querySelectorAll('tr.grp').forEach(t=>F['g'+t.dataset.grp]=0); render(); }}
     function selCount(){{
-      document.querySelectorAll('.selcnt').forEach(c=>{{ c.textContent=document.querySelectorAll('input[name=line][data-shop="'+c.dataset.shop+'"]:checked').length; }});
+      // 발주 대상(.tot)은 체크할 수 있는 품목, 선택됨(.selcnt)은 체크한 품목. data-shop이 없으면 전체 매장
+      document.querySelectorAll('.selcnt,.tot').forEach(c=>{{
+        const on=[...document.querySelectorAll('input[name=line]')].filter(x=>!x.disabled && (!c.dataset.shop||x.dataset.shop===c.dataset.shop) && (x.checked||c.classList.contains('tot')));
+        const sum=on.reduce((a,x)=>a+(parseFloat(document.getElementsByName('qty_'+x.value)[0].value)||0),0);
+        c.textContent=on.length+'개 품목, '+(Math.round(sum*1000)/1000).toLocaleString()+'개'; }});
     }}
     document.querySelectorAll('.shopall').forEach(cb=>cb.addEventListener('change',()=>{{
       document.querySelectorAll('input[name=line][data-shop="'+cb.dataset.shop+'"]').forEach(x=>{{ if(!x.disabled) x.checked=cb.checked; }}); selCount();
     }}));
     document.addEventListener('change', e=>{{ if (e.target.name==='line') selCount(); }});
+    document.addEventListener('input', e=>{{ if ((e.target.name||'').startsWith('qty_')) selCount(); }});
     render(); selCount();
 
     // ---- 품절 ----
@@ -645,8 +654,9 @@ def view_home(q):
       const sel = tr.querySelector('select.vsel'), tag = tr.querySelector('.st');
       const [txt, cls] = LABEL[l.state];
       tag.textContent = txt; tag.className = 'tag st ' + cls;
-      if (cb) {{ cb.disabled = l.state!=='draft'; cb.checked = l.state==='draft'; selCount(); }}
+      if (cb) {{ cb.disabled = l.state!=='draft'; cb.checked = l.state==='draft'; }}
       if (q) q.value = l.qty_to_order;
+      selCount();
       tr.classList.toggle('off', l.state==='excluded');
       if (sel) {{
         sel.value = l.state==='excluded' ? 'x' : (l.vendor_id||'');

@@ -191,6 +191,8 @@ class TestDemoFlow(unittest.TestCase):
         from app import server
         run_id = engine.run_lookup(TODAY - timedelta(days=30), TODAY)
         html_ = server.view_home({"run": str(run_id)})
+        todo = [l["qty_to_order"] for l in store.get_lines(run_id) if l["state"] == "draft"]
+        self.assertIn(f'전체 합계</b><span>선택됨 <b class="selcnt">{len(todo)}개 품목, {server.fmt(sum(todo))}개</b>', html_)
         self.assertIn('class="shop"', html_)
         self.assertIn("모두 접기", html_)
         for v in engine.vendor_choices():
